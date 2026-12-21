@@ -183,7 +183,10 @@ describe('Scripts', () => {
       `Scripts.writeManifest()
 console.log(JSON.stringify(JSON.parse(await Bun.file('App/Scripts/manifest.json').text())), Scripts.getScript('Search'), Scripts.getScript('Download'))`
     )
-    expect(out).toBe(`{"Home":"Home-1a2b3c.js","Search":"Search-9z.js","Download":"Download.js"} /Scripts/Search-9z.js /Scripts/Download.js`)
+    // The directory lists the files in the order of the file system
+    const [manifest, ...scripts] = out.split(' ')
+    expect(JSON.parse(manifest!)).toEqual({ Home: 'Home-1a2b3c.js', Search: 'Search-9z.js', Download: 'Download.js' })
+    expect(scripts).toEqual(['/Scripts/Search-9z.js', '/Scripts/Download.js'])
   })
 
   test('bundling builds every script of the source folder, replaces the old build and tells the listeners', async () => {
