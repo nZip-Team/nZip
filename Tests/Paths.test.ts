@@ -79,6 +79,22 @@ describe('generateFilename', () => {
     expect(name).not.toContain('�')
   })
 
+  test('control characters and bidi overrides in a title are replaced', () => {
+    const name = generateFilename(7, { english: 'a\u0000b\nc\u202ed\u200fe' })
+    expect(name).toBe('[7] a_b_c_d_e.zip')
+  })
+
+  test('an ID from the upstream API cannot carry a path', () => {
+    const name = generateFilename('../../etc/x', { english: 'T' })
+    expect(name).not.toContain('/')
+    expect(name).toBe('[.._.._etc_x] T.zip')
+    expect(generateFilename('../x', {})).toBe('.._x.zip')
+  })
+
+  test('a title that is not a string is skipped', () => {
+    expect(generateFilename(8, { english: 5 as unknown as string, pretty: 'P' })).toBe('[8] P.zip')
+  })
+
   test('a shorter title that fits is preferred over cutting the longer one', () => {
     expect(generateFilename(6, { english: 'x'.repeat(300), pretty: 'Short' })).toBe('[6] Short.zip')
   })

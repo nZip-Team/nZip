@@ -1,3 +1,5 @@
+import { BACK_SCRIPT } from '../Components/BackScript'
+
 /**
  * Privacy Policy page
  * @param args Arguments
@@ -38,7 +40,7 @@ export default (args: { t: (key: string) => string; script: (name: string) => st
         <div style={{ display: 'flex', justifyContent: 'center', width: '90dvw', marginTop: '1.5rem' }}>
           <a className="text" style={{ fontSize: '1.5rem', marginTop: '0.5rem' }} href="/" data-back>{t('Back')}</a>
         </div>
-        <script type="module" src={args.script('Back')}></script>
+        <script dangerouslySetInnerHTML={{ __html: BACK_SCRIPT }} />
       </>
     )
   }

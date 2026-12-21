@@ -43,7 +43,7 @@ type PageName = keyof typeof RawPageModules
 const PAGE_NAMES = Object.keys(RawPageModules) as readonly PageName[]
 
 let PageModules: Record<PageName, PageModule> = {
-  ...RawPageModules,
+  ...RawPageModules
 }
 
 /**
@@ -175,7 +175,11 @@ class Pages {
           this.loadPageDev(pageName)
           Log.success(`Page ${pageName} reloaded`)
           for (const cb of this.reloadCallbacks) {
-            try { cb(pageName) } catch { /* ignore callback errors */ }
+            try {
+              cb(pageName)
+            } catch {
+              /* ignore callback errors */
+            }
           }
         })
         Log.info('Hot reloading enabled for page files')
@@ -209,13 +213,27 @@ class Pages {
       const build = (lang?: string) => (built ??= pageModule({ ...args, languages: Languages.getLanguageMenu(), ...(lang ? { language: lang, locale: toLocaleTag(lang) } : {}) }))
 
       return {
-        get title() { return build().title },
-        get description() { return build().description },
-        get keywords() { return build().keywords },
-        get path() { return build().path },
-        get noindex() { return build().noindex },
-        get bodyClass() { return build().bodyClass },
-        get content() { return build().content },
+        get title() {
+          return build().title
+        },
+        get description() {
+          return build().description
+        },
+        get keywords() {
+          return build().keywords
+        },
+        get path() {
+          return build().path
+        },
+        get noindex() {
+          return build().noindex
+        },
+        get bodyClass() {
+          return build().bodyClass
+        },
+        get content() {
+          return build().content
+        },
         render: (renderArgs: { analytics?: string | null; lang?: string }) => Frame(build(renderArgs.lang), renderArgs)
       }
     }

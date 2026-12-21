@@ -5,7 +5,7 @@ import { Database } from 'bun:sqlite'
 import { S3Client } from 'bun'
 
 import Log from '../Tools/Log'
-import { archiveEvicted, archiveEvictedBytes, timeS3 } from '../Tools/Metrics'
+import { archiveEvicted, archiveEvictedBytes, archiveLookupTimeouts, timeS3 } from '../Tools/Metrics'
 
 import Config from '../../Config'
 
@@ -23,19 +23,73 @@ interface IndexRow {
   size: number
 }
 
-/** 'unknown': the bucket could not be asked, so nothing may be deleted or reset on that answer */
+interface RemoteStat {
+  size: number
+  etag: string
+  lastModified: Date
+}
+
+/** 'unknown': the bucket could not be asked or did not answer in time, so nothing may be deleted or reset on that answer */
 export type ArchiveState = 'exists' | 'missing' | 'unknown'
 
 // Range requests come in bursts; the index only needs day precision
 const TOUCH_INTERVAL_MS = 60000
 // An archive handed out this recently is never evicted
 const EVICTION_GUARD_MS = 10 * 60000
+// Deletes in flight at once, and rows removed from the index per transaction
+const EVICT_CONCURRENCY = 16
+const EVICT_BATCH = 200
+// A bucket that fails this many deletes in a row is not asked again in this run
+const EVICT_MAX_FAILURES = 10
+// A download manager opens one connection per range: they share one HEAD
+const HEAD_CACHE_MS = 10000
+const HEAD_CACHE_MAX = 1000
+// Part buffers held by all running uploads of one instance (Bun buffers queueSize parts per upload)
+const UPLOAD_BUFFER_BYTES = 512 * 1048576
+const UPLOAD_MIN_QUEUE = 2 // one part at a time leaves the link idle while the next part is read
+const UPLOAD_MAX_QUEUE = 5 // Bun default
 
 const CONTENT_TYPES: Record<string, string> = {
   '.zip': 'application/zip',
   '.cbz': 'application/vnd.comicbook+zip',
   '.pdf': 'application/pdf',
   '.epub': 'application/epub+zip'
+}
+
+const TIMED_OUT = Symbol('timed out')
+
+/** The promise's value, or TIMED_OUT when it takes longer than `ms`; the promise itself keeps running */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout>
+  const timeout = new Promise<typeof TIMED_OUT>((resolve) => {
+    timer = setTimeout(() => resolve(TIMED_OUT), ms)
+  })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
+/** Parts one upload sends at once, so that every running upload together stays within the buffer budget */
+export function uploadQueueSize(partBytes: number, concurrency: number): number {
+  return Math.min(UPLOAD_MAX_QUEUE, Math.max(UPLOAD_MIN_QUEUE, Math.floor(UPLOAD_BUFFER_BYTES / (partBytes * concurrency))))
+}
+
+/** Bun reports a missing key as S3Error NoSuchKey (some servers say NotFound) */
+function isMissing(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code
+  return code === 'NoSuchKey' || code === 'NotFound'
+}
+
+/** Bun throws a misleading ERR_INVALID_ARG_TYPE for an endpoint without a host, and only when the client is built */
+function checkEndpoint(endpoint: string): void {
+  if (!endpoint) return
+  let url: URL | null = null
+  try {
+    url = new URL(endpoint)
+  } catch {
+    // reported below
+  }
+  if (!url || !/^https?:$/.test(url.protocol) || !url.hostname) {
+    throw new Error(`S3_ENDPOINT "${endpoint}" is not a valid endpoint: use a full URL with a host, e.g. https://s3.example.com`)
+  }
 }
 
 /**
@@ -51,6 +105,7 @@ export default class ArchiveStore {
   private uploadSlots = Config.s3.uploadConcurrency
   private uploadQueue: (() => void)[] = []
   private touchedAt = new Map<string, number>()
+  private heads = new Map<string, { at: number; stat: Promise<RemoteStat | null> }>()
 
   constructor(downloadDir: string, cacheDir: string) {
     this.downloadDir = downloadDir
@@ -59,6 +114,8 @@ export default class ArchiveStore {
 
     if (!this.remote) return
 
+    checkEndpoint(s3.endpoint)
+    const partSize = s3.partSizeMB * 1048576
     this.client = new S3Client({
       bucket: s3.bucket,
       endpoint: s3.endpoint || undefined,
@@ -66,7 +123,8 @@ export default class ArchiveStore {
       accessKeyId: s3.accessKeyId,
       secretAccessKey: s3.secretAccessKey,
       virtualHostedStyle: s3.virtualHostedStyle,
-      partSize: s3.partSizeMB * 1048576
+      partSize,
+      queueSize: uploadQueueSize(partSize, s3.uploadConcurrency)
     })
 
     fs.mkdirSync(cacheDir, { recursive: true })
@@ -97,11 +155,40 @@ export default class ArchiveStore {
   }
 
   /**
+   * One HEAD per archive and HEAD_CACHE_MS, shared by concurrent callers
+   * @returns null when the bucket confirms the key is missing; throws when it cannot be told
+   */
+  private head(key: string): Promise<RemoteStat | null> {
+    const cached = this.heads.get(key)
+    if (cached && Date.now() - cached.at < HEAD_CACHE_MS) return cached.stat
+
+    if (this.heads.size >= HEAD_CACHE_MAX) this.heads.clear()
+    const stat = timeS3('head', async () => {
+      try {
+        const { size, etag, lastModified } = await this.client!.file(key).stat()
+        return { size, etag, lastModified }
+      } catch (error) {
+        if (isMissing(error)) return null
+        throw error
+      }
+    })
+    const entry = { at: Date.now(), stat }
+    this.heads.set(key, entry)
+    // Only a hit is remembered
+    const forget = () => {
+      if (this.heads.get(key) === entry) this.heads.delete(key)
+    }
+    stat.then((value) => value ?? forget(), forget)
+    return stat
+  }
+
+  /**
    * Whether the archive is on local disk or in the bucket
    * @param options.touch Count this as a download, so eviction keeps the archive
    * @param options.trustIndex Answer from archives.db when it lists the key, without asking the bucket
+   * @param options.timeoutMs Give up on the bucket after this long and answer 'unknown'; its late answer changes nothing here
    */
-  async status(hash: string, file: string, options: { touch?: boolean; trustIndex?: boolean } = {}): Promise<ArchiveState> {
+  async status(hash: string, file: string, options: { touch?: boolean; trustIndex?: boolean; timeoutMs?: number } = {}): Promise<ArchiveState> {
     if (fs.existsSync(this.localPath(hash, file))) {
       if (options.touch) this.touch(hash, file)
       return 'exists'
@@ -113,13 +200,16 @@ export default class ArchiveStore {
     if (options.trustIndex && indexed) return 'exists'
 
     try {
-      if (await timeS3('head', () => this.client!.file(key).exists())) {
-        if (!indexed) {
-          const stat = await timeS3('stat', () => this.client!.file(key).stat())
-          this.record(key, stat.size, options.touch ? Date.now() : stat.lastModified.getTime())
-        } else if (options.touch) {
-          this.touch(hash, file)
-        }
+      const answer = options.timeoutMs ? await withTimeout(this.head(key), options.timeoutMs) : await this.head(key)
+      if (answer === TIMED_OUT) {
+        archiveLookupTimeouts.inc()
+        Log.warn(`Archive lookup timed out for ${key} after ${options.timeoutMs} ms`)
+        return 'unknown'
+      }
+      const stat = answer
+      if (stat) {
+        if (!indexed) this.record(key, stat.size, options.touch ? Date.now() : stat.lastModified.getTime())
+        else if (options.touch) this.touch(hash, file)
         return 'exists'
       }
     } catch (error) {
@@ -148,7 +238,12 @@ export default class ArchiveStore {
     const upload = this.withUploadSlot(async () => {
       const source = Bun.file(this.localPath(hash, file))
       const started = Date.now()
-      await timeS3('put', () => this.client!.write(key, source, { type: this.contentType(file) }))
+      try {
+        await timeS3('put', () => this.client!.write(key, source, { type: this.contentType(file) }))
+      } finally {
+        // The stored copy changed (or may have): the next lookup asks the bucket
+        this.heads.delete(key)
+      }
       this.record(key, source.size, Date.now())
       Log.info(`Archive Uploaded: ${key} (${(source.size / 1048576).toFixed(1)} MB, ${Date.now() - started} ms)`)
     }).finally(() => this.uploads.delete(key))
@@ -204,27 +299,30 @@ export default class ArchiveStore {
     if (!this.client || !this.db) return null
 
     const key = this.key(hash, file)
-    const remote = this.client.file(key)
+    let stat: RemoteStat | null
     try {
-      const stat = await timeS3('stat', () => remote.stat())
-      if (options.touch !== false) {
-        if (this.db.query('SELECT 1 FROM archives WHERE key = ?').get(key)) this.touch(hash, file)
-        else this.record(key, stat.size, Date.now())
-      }
-      const etag = stat.etag ? `"${stat.etag.replace(/"/g, '')}"` : `"${stat.size.toString(36)}-${stat.lastModified.getTime().toString(36)}"`
-      // A Response given an S3File redirects to a presigned URL, so stream instead
-      return {
-        size: stat.size,
-        etag,
-        lastModified: stat.lastModified,
-        stream: (start, end) => (start === undefined ? remote.stream() : remote.slice(start, end).stream())
-      }
+      stat = await this.head(key)
     } catch (error) {
-      // A failed stat says nothing on its own: only a confirmed miss drops the index row
-      const state = await this.status(hash, file)
-      if (state === 'missing') return null
+      // A failed HEAD says nothing on its own: only a confirmed miss drops the index row
       Log.warn(`Archive open failed for ${key}: ${error}`)
       throw error
+    }
+
+    if (!stat) {
+      this.db.query('DELETE FROM archives WHERE key = ?').run(key)
+      this.touchedAt.delete(key)
+      return null
+    }
+
+    if (options.touch !== false) this.mark(key, stat.size)
+    const remote = this.client.file(key)
+    const etag = stat.etag ? `"${stat.etag.replace(/"/g, '')}"` : `"${stat.size.toString(36)}-${stat.lastModified.getTime().toString(36)}"`
+    // A Response given an S3File redirects to a presigned URL, so stream instead
+    return {
+      size: stat.size,
+      etag,
+      lastModified: stat.lastModified,
+      stream: (start, end) => (start === undefined ? remote.stream() : remote.slice(start, end).stream())
     }
   }
 
@@ -255,14 +353,19 @@ export default class ArchiveStore {
 
   /** Throttled: one index write per archive and minute */
   touch(hash: string, file: string): void {
+    this.mark(this.key(hash, file))
+  }
+
+  /** @param size Known for an archive that exists in the bucket: the row is inserted when missing, not only updated */
+  private mark(key: string, size?: number): void {
     if (!this.db) return
-    const key = this.key(hash, file)
     const now = Date.now()
     if (now - (this.touchedAt.get(key) ?? 0) < TOUCH_INTERVAL_MS) return
 
     if (this.touchedAt.size > 10000) this.touchedAt.clear()
     this.touchedAt.set(key, now)
-    this.db.query('UPDATE archives SET lastAccessAt = MAX(lastAccessAt, ?) WHERE key = ?').run(now, key)
+    if (size === undefined) this.db.query('UPDATE archives SET lastAccessAt = MAX(lastAccessAt, ?) WHERE key = ?').run(now, key)
+    else this.record(key, size, now)
   }
 
   private record(key: string, size: number, lastAccessAt: number): void {
@@ -330,23 +433,46 @@ export default class ArchiveStore {
 
     let removed = 0
     let freed = 0
+    let failures = 0
+    let next = 0
     const current = this.db.query('SELECT lastAccessAt FROM archives WHERE key = ?')
-    for (const row of victims) {
-      if (this.uploads.has(row.key)) continue
-      // Downloaded or handed out since the victims were chosen
-      const entry = current.get(row.key) as { lastAccessAt: number } | null
-      if (!entry || entry.lastAccessAt > Date.now() - EVICTION_GUARD_MS) continue
-      try {
-        await timeS3('delete', () => this.client!.delete(row.key))
-        this.db.query('DELETE FROM archives WHERE key = ?').run(row.key)
-        this.touchedAt.delete(row.key)
-        removed++
-        freed += row.size
-      } catch (error) {
-        Log.warn(`Archive eviction failed for ${row.key}: ${error}`)
+    const drop = this.db.query('DELETE FROM archives WHERE key = ?')
+    const dropRows = this.db.transaction((keys: string[]) => {
+      for (const key of keys) drop.run(key)
+    })
+    // The bucket is the source of truth: a row leaves the index only after its object is gone
+    const deleted: string[] = []
+
+    const worker = async () => {
+      while (next < victims.length && failures < EVICT_MAX_FAILURES) {
+        const row = victims[next++]!
+        if (this.uploads.has(row.key)) continue
+        // Downloaded or handed out since the victims were chosen
+        const entry = current.get(row.key) as { lastAccessAt: number } | null
+        if (!entry || entry.lastAccessAt > Date.now() - EVICTION_GUARD_MS) continue
+        try {
+          await timeS3('delete', () => this.client!.delete(row.key))
+          failures = 0
+          this.touchedAt.delete(row.key)
+          this.heads.delete(row.key)
+          deleted.push(row.key)
+          removed++
+          freed += row.size
+          if (deleted.length >= EVICT_BATCH) dropRows(deleted.splice(0))
+        } catch (error) {
+          failures++
+          Log.warn(`Archive eviction failed for ${row.key}: ${error}`)
+        }
       }
     }
 
+    try {
+      await Promise.all(Array.from({ length: Math.min(EVICT_CONCURRENCY, victims.length) }, worker))
+    } finally {
+      dropRows(deleted.splice(0))
+    }
+
+    if (failures >= EVICT_MAX_FAILURES) Log.warn(`Archive eviction stopped after ${failures} failed deletes in a row`)
     archiveEvicted.inc({}, removed)
     archiveEvictedBytes.inc({}, freed)
     Log.info(`Archive eviction: removed ${removed} of ${victims.length} archive(s), ${(freed / 1048576).toFixed(1)} MB`)

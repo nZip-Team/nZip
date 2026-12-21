@@ -1,12 +1,24 @@
 import './env'
 import { describe, expect, test } from 'bun:test'
 
-import Config, { numberEnv, oneOfEnv, parseBooleanEnv, parseListEnv, requireURL } from '../Config'
+import Config, { numberEnv, perWorker, oneOfEnv, parseBooleanEnv, parseListEnv, requireURL } from '../Config'
 
 describe('Config', () => {
   test('loads with the test environment', () => {
     expect(Config.apiHost).toBe('https://api.example.test')
     expect(Config.shutdownBudgetMs).toBe(Config.drainTimeoutMs + 25000)
+  })
+
+  test('PDF builds default to one and accept a positive whole-number cap', () => {
+    const read = (value: string, cluster = '1') =>
+      Bun.spawnSync([process.execPath, '--no-env-file', '-e', "import Config from './Config'; console.log(Config.concurrentPDFBuilds)"], {
+        env: { ...process.env, CONCURRENT_PDF_BUILDS: value, CLUSTER_COUNT: cluster }
+      })
+    expect(read('').stdout.toString().trim()).toBe('1')
+    expect(read('3').stdout.toString().trim()).toBe('3')
+    expect(read('4', '2').stdout.toString().trim()).toBe('2')
+    expect(read('3', '2').stdout.toString().trim()).toBe('1')
+    expect(read('0').stderr.toString()).toContain('CONCURRENT_PDF_BUILDS must be at least 1')
   })
 
   test('numbers: default when unset, the value when valid', () => {
@@ -22,6 +34,17 @@ describe('Config', () => {
     expect(() => numberEnv('ARCHIVE_MAX_GB', 0, { min: 0 }, { ARCHIVE_MAX_GB: '-1' })).toThrow('ARCHIVE_MAX_GB must be at least 0')
     expect(() => numberEnv('PORT', 3000, { max: 65535 }, { PORT: '70000' })).toThrow('PORT must be at most 65535')
     expect(() => numberEnv('X', 1, {}, { X: 'Infinity' })).toThrow('X must be a number')
+  })
+
+  test('a cluster splits a per-instance limit between its workers, and 0 stays unlimited', () => {
+    expect(perWorker(16, {})).toBe(16)
+    expect(perWorker(16, { CLUSTER_COUNT: '1' })).toBe(16)
+    expect(perWorker(16, { CLUSTER_COUNT: '4' })).toBe(4)
+    expect(perWorker(4, { CLUSTER_COUNT: '4' })).toBe(1)
+    expect(perWorker(10, { CLUSTER_COUNT: '4' })).toBe(2)
+    expect(perWorker(2, { CLUSTER_COUNT: '4' })).toBe(1)
+    expect(perWorker(0, { CLUSTER_COUNT: '4' })).toBe(0)
+    expect(perWorker(16, { CLUSTER_COUNT: 'x' })).toBe(16)
   })
 
   test('URLs must be absolute and lose trailing slashes', () => {

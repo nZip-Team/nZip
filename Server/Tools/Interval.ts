@@ -11,11 +11,7 @@ function msUntilNextBoundary(intervalMs: number, now: number = Date.now()): numb
   return remainder === 0 ? intervalMs : intervalMs - remainder
 }
 
-export function startInterval(
-  callback: () => void | Promise<void>,
-  intervalMs: number,
-  options: IntervalOptions = {}
-): IntervalHandle {
+export function startInterval(callback: () => void | Promise<void>, intervalMs: number, options: IntervalOptions = {}): IntervalHandle {
   if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
     throw new Error(`Invalid intervalMs: ${intervalMs}`)
   }

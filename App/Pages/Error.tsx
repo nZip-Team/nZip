@@ -1,3 +1,5 @@
+import { BACK_SCRIPT } from '../Components/BackScript'
+
 /**
  * Error page
  * @param args Arguments
@@ -22,7 +24,7 @@ export default (args: { error: string; id?: string; t: (key: string) => string; 
           <p className="text" style={{ fontSize: '1.25rem', fontWeight: 'normal', maxWidth: '90dvw' }} dangerouslySetInnerHTML={{ __html: t(args.error).replace(/\{id\}/g, args.id ?? '') }} />
         </main>
         <a className="text" style={{ fontSize: '1.5rem', marginTop: '0.5rem' }} href="/" data-back>{t('Back')}</a>
-        <script type="module" src={args.script('Back')}></script>
+        <script dangerouslySetInnerHTML={{ __html: BACK_SCRIPT }} />
       </>
     )
   }

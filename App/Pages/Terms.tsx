@@ -1,3 +1,5 @@
+import { BACK_SCRIPT } from '../Components/BackScript'
+
 /**
  * Terms of Service page
  * @param args Arguments
@@ -45,7 +47,7 @@ export default (args: { t: (key: string) => string; script: (name: string) => st
             <a className="text" style={{ fontSize: '1.5rem', whiteSpace: 'nowrap' }} href="/" data-back>{t('Back')}</a>
           </div>
         </div>
-        <script type="module" src={args.script('Back')}></script>
+        <script dangerouslySetInnerHTML={{ __html: BACK_SCRIPT }} />
       </>
     )
   }

@@ -1,19 +1,31 @@
+// Scratch space of the IPv6 parser; declared first because the private ranges below parse at load
+const groups = new Uint16Array(8)
+const words = new Int32Array(4)
+
+/** An address as four 32-bit words, most significant first; IPv4 uses only w3 */
 export type ParsedIPAddress = {
   family: 4 | 6
   normalized: string
-  value: bigint
+  w0: number
+  w1: number
+  w2: number
+  w3: number
 }
 
 export type TrustedProxyRule = {
   family: 4 | 6
   prefix: number
-  network: bigint
+  n0: number
+  n1: number
+  n2: number
+  n3: number
+  m0: number
+  m1: number
+  m2: number
+  m3: number
 }
 
-export function loadTrustedProxies(
-  entries: string[],
-  onInvalidEntry?: (entry: string, reason: string) => void
-): TrustedProxyRule[] {
+export function loadTrustedProxies(entries: string[], onInvalidEntry?: (entry: string, reason: string) => void): TrustedProxyRule[] {
   const rules: TrustedProxyRule[] = []
 
   for (const entry of entries) {
@@ -33,11 +45,7 @@ export function loadTrustedProxies(
           throw new Error('invalid CIDR entry')
         }
 
-        rules.push({
-          family: address.family,
-          prefix,
-          network: applyCIDRMask(address.value, address.family, prefix),
-        })
+        rules.push(makeRule(address, prefix))
       } else {
         const address = parseIPAddress(trimmed)
 
@@ -45,11 +53,7 @@ export function loadTrustedProxies(
           throw new Error('invalid IP entry')
         }
 
-        rules.push({
-          family: address.family,
-          prefix: address.family === 4 ? 32 : 128,
-          network: address.value,
-        })
+        rules.push(makeRule(address, address.family === 4 ? 32 : 128))
       }
     } catch (error) {
       onInvalidEntry?.(trimmed, error instanceof Error ? error.message : String(error))
@@ -60,19 +64,25 @@ export function loadTrustedProxies(
 }
 
 export function isTrustedProxy(address: ParsedIPAddress, rules: TrustedProxyRule[]): boolean {
-  return rules.some((rule) => {
+  for (const rule of rules) {
     if (rule.family !== address.family) {
-      return false
+      continue
     }
 
-    return applyCIDRMask(address.value, address.family, rule.prefix) === rule.network
-  })
+    if ((address.w3 & rule.m3) !== rule.n3) {
+      continue
+    }
+
+    if (rule.family === 4 || ((address.w0 & rule.m0) === rule.n0 && (address.w1 & rule.m1) === rule.n1 && (address.w2 & rule.m2) === rule.n2)) {
+      return true
+    }
+  }
+
+  return false
 }
 
 export function isLoopbackAddress(value: string | ParsedIPAddress | undefined | null): boolean {
-  const address = typeof value === 'string'
-    ? parseIPAddress(value)
-    : value
+  const address = typeof value === 'string' ? parseIPAddress(value) : value
 
   if (!address) {
     return false
@@ -94,6 +104,14 @@ export function isPrivateAddress(value: string | ParsedIPAddress | undefined | n
   return isTrustedProxy(address, PRIVATE_RANGES)
 }
 
+/** What one subscriber holds: the address for IPv4, the /64 for IPv6, inside which one host rotates through addresses */
+export function subscriberKey(ip: string): string {
+  const address = parseIPAddress(ip)
+  if (!address || address.family === 4) return ip
+  const groups = (word: number) => `${(word >>> 16).toString(16)}:${(word & 0xffff).toString(16)}`
+  return `${groups(address.w0)}:${groups(address.w1)}::/64`
+}
+
 export function parseIPAddress(value: string | undefined | null): ParsedIPAddress | null {
   if (!value) {
     return null
@@ -113,142 +131,157 @@ export function parseIPAddress(value: string | undefined | null): ParsedIPAddres
     normalized = normalized.slice(0, zoneIndex)
   }
 
-  const mappedIPv4Match = normalized.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i)
-  if (mappedIPv4Match) {
-    normalized = mappedIPv4Match[1]
+  if (normalized.length > 7 && normalized.charCodeAt(0) === 58 && normalized.slice(0, 7).toLowerCase() === '::ffff:') {
+    const mapped = parseIPv4Address(normalized.slice(7))
+    if (mapped !== -1) {
+      return { family: 4, normalized: normalized.slice(7), w0: 0, w1: 0, w2: 0, w3: mapped | 0 }
+    }
   }
 
   const ipv4Value = parseIPv4Address(normalized)
-  if (ipv4Value !== null) {
-    return {
-      family: 4,
-      normalized,
-      value: ipv4Value,
-    }
+  if (ipv4Value !== -1) {
+    return { family: 4, normalized, w0: 0, w1: 0, w2: 0, w3: ipv4Value | 0 }
   }
 
-  const ipv6Value = parseIPv6Address(normalized)
-  if (ipv6Value !== null) {
-    return {
-      family: 6,
-      normalized: normalized.toLowerCase(),
-      value: ipv6Value,
-    }
+  if (parseIPv6Address(normalized)) {
+    return { family: 6, normalized: normalized.toLowerCase(), w0: words[0], w1: words[1], w2: words[2], w3: words[3] }
   }
 
   return null
 }
 
-function parseIPv4Address(value: string): bigint | null {
-  const parts = value.split('.')
-  if (parts.length !== 4) {
-    return null
-  }
+/** Four decimal octets of one to three digits as an unsigned 32-bit number, or -1 */
+function parseIPv4Address(value: string): number {
+  let result = 0
+  let octets = 0
+  let digits = 0
+  let octet = 0
 
-  let result = 0n
-  for (const part of parts) {
-    if (!/^\d{1,3}$/.test(part)) {
-      return null
-    }
-
-    const octet = Number.parseInt(part, 10)
-    if (octet < 0 || octet > 255) {
-      return null
-    }
-
-    result = (result << 8n) | BigInt(octet)
-  }
-
-  return result
-}
-
-function parseIPv6Address(value: string): bigint | null {
-  const doubleColonParts = value.split('::')
-  if (doubleColonParts.length > 2) {
-    return null
-  }
-
-  const left = parseIPv6Side(doubleColonParts[0] || '')
-  const right = parseIPv6Side(doubleColonParts.length === 2 ? doubleColonParts[1] || '' : '')
-
-  if (left === null || right === null) {
-    return null
-  }
-
-  let groups: number[]
-  if (doubleColonParts.length === 2) {
-    const missing = 8 - (left.length + right.length)
-    if (missing < 1) {
-      return null
-    }
-    groups = [...left, ...new Array(missing).fill(0), ...right]
-  } else {
-    groups = left
-    if (groups.length !== 8) {
-      return null
-    }
-  }
-
-  if (groups.length !== 8) {
-    return null
-  }
-
-  let result = 0n
-  for (const group of groups) {
-    result = (result << 16n) | BigInt(group)
-  }
-
-  return result
-}
-
-function parseIPv6Side(side: string): number[] | null {
-  if (!side) {
-    return []
-  }
-
-  const tokens = side.split(':')
-  const groups: number[] = []
-
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i]
-    if (!token) {
-      return null
-    }
-
-    if (token.includes('.')) {
-      if (i !== tokens.length - 1) {
-        return null
+  for (let i = 0; i <= value.length; i++) {
+    const code = i < value.length ? value.charCodeAt(i) : 46
+    if (code >= 48 && code <= 57) {
+      if (++digits > 3) {
+        return -1
       }
-
-      const ipv4 = parseIPv4Address(token)
-      if (ipv4 === null) {
-        return null
-      }
-
-      groups.push(Number((ipv4 >> 16n) & 0xffffn))
-      groups.push(Number(ipv4 & 0xffffn))
-      continue
+      octet = octet * 10 + code - 48
+    } else if (code === 46 && digits > 0 && octet <= 255) {
+      result = result * 256 + octet
+      octets++
+      digits = 0
+      octet = 0
+    } else {
+      return -1
     }
-
-    if (!/^[0-9a-fA-F]{1,4}$/.test(token)) {
-      return null
-    }
-
-    groups.push(Number.parseInt(token, 16))
   }
 
-  return groups
+  return octets === 4 ? result : -1
 }
 
-function applyCIDRMask(value: bigint, family: 4 | 6, prefix: number): bigint {
-  const bits = family === 4 ? 32 : 128
-  if (prefix <= 0) {
-    return 0n
-  }
-  if (prefix >= bits) {
-    return value
+/** Fills `words` from an IPv6 address: hex groups, one optional `::`, an optional IPv4 tail before the end or the `::` */
+function parseIPv6Address(value: string): boolean {
+  const length = value.length
+  let count = 0
+  let gap = -1
+  let i = 0
+
+  if (value.charCodeAt(0) === 58) {
+    if (value.charCodeAt(1) !== 58) {
+      return false
+    }
+    gap = 0
+    i = 2
   }
 
-  const hostBits = BigInt(bits - prefix)
-  return (value >> hostBits) << hostBits
+  while (i < length) {
+    let end = value.indexOf(':', i)
+    if (end === -1) {
+      end = length
+    }
+
+    const size = end - i
+    if (size === 0 || count >= 8) {
+      return false
+    }
+
+    const dot = value.indexOf('.', i)
+    if (dot !== -1 && dot < end) {
+      const ipv4 = parseIPv4Address(value.slice(i, end))
+      if (ipv4 === -1 || count > 6 || (end < length && value.charCodeAt(end + 1) !== 58)) {
+        return false
+      }
+      groups[count++] = ipv4 >>> 16
+      groups[count++] = ipv4 & 0xffff
+    } else {
+      if (size > 4) {
+        return false
+      }
+      let group = 0
+      for (let k = i; k < end; k++) {
+        const digit = hexValue(value.charCodeAt(k))
+        if (digit === -1) {
+          return false
+        }
+        group = group * 16 + digit
+      }
+      groups[count++] = group
+    }
+
+    if (end === length) {
+      break
+    }
+
+    if (value.charCodeAt(end + 1) === 58) {
+      if (gap !== -1) {
+        return false
+      }
+      gap = count
+      i = end + 2
+    } else {
+      i = end + 1
+      if (i === length) {
+        return false
+      }
+    }
+  }
+
+  const missing = 8 - count
+  if (gap === -1 ? missing !== 0 : missing < 1) {
+    return false
+  }
+
+  for (let k = 0; k < 4; k++) {
+    words[k] = (groupAt(2 * k, gap, missing) << 16) | groupAt(2 * k + 1, gap, missing)
+  }
+  return true
+}
+
+function groupAt(index: number, gap: number, missing: number): number {
+  if (gap === -1 || index < gap) {
+    return groups[index]
+  }
+  return index < gap + missing ? 0 : groups[index - missing]
+}
+
+function hexValue(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48
+  if (code >= 97 && code <= 102) return code - 87
+  if (code >= 65 && code <= 70) return code - 55
+  return -1
+}
+
+function makeRule(address: ParsedIPAddress, prefix: number): TrustedProxyRule {
+  const ipv4 = address.family === 4
+  const m0 = ipv4 ? 0 : wordMask(prefix)
+  const m1 = ipv4 ? 0 : wordMask(prefix - 32)
+  const m2 = ipv4 ? 0 : wordMask(prefix - 64)
+  const m3 = wordMask(ipv4 ? prefix : prefix - 96)
+  return { family: address.family, prefix, n0: address.w0 & m0, n1: address.w1 & m1, n2: address.w2 & m2, n3: address.w3 & m3, m0, m1, m2, m3 }
+}
+
+/** Mask for the leading `bits` bits of one 32-bit word */
+function wordMask(bits: number): number {
+  if (bits <= 0) {
+    return 0
+  }
+  return bits >= 32 ? -1 : -1 << (32 - bits)
 }

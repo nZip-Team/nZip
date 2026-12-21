@@ -70,6 +70,13 @@ describe('resolveClientIP', () => {
     expect(resolveClientIP('172.18.0.2', headers({ 'X-Forwarded-For': '172.20.0.1, 172.18.0.9' }), trusting)).toBe('172.20.0.1')
   })
 
+  test('empty and invalid X-Forwarded-For entries are skipped', () => {
+    expect(resolveClientIP('172.18.0.2', headers({ 'X-Forwarded-For': ',, 3.3.3.3 ,junk, 172.18.0.9,' }), trusting)).toBe('3.3.3.3')
+    expect(resolveClientIP('172.18.0.2', headers({ 'X-Forwarded-For': ',172.20.0.1' }), trusting)).toBe('172.20.0.1')
+    expect(resolveClientIP('172.18.0.2', headers({ 'X-Forwarded-For': ',' }), trusting)).toBe('172.18.0.2')
+    expect(resolveClientIP('172.18.0.2', headers({ 'X-Forwarded-For': '[2001:DB8::1], 172.18.0.9' }), trusting)).toBe('2001:db8::1')
+  })
+
   test('unparseable values', () => {
     expect(resolveClientIP(undefined, headers({}), trusting)).toBe('unknown')
     expect(resolveClientIP('172.18.0.2', headers({ 'CF-Connecting-IP': 'evil', 'X-Forwarded-For': 'junk' }), trusting)).toBe('172.18.0.2')

@@ -1,20 +1,24 @@
 /**
- * IPC bridge between the Bun server and the nzip Go core process.
+ * Bridge between the server and the core: two Bun workers, one for session commands and one for
+ * downloads and archive builds, so neither a busy database nor a big pack stalls the event loop.
  */
 
-import path from 'path'
 import fs from 'fs'
-import { spawn, type ChildProcess } from 'node:child_process'
+import path from 'path'
 import Log from '../Tools/Log'
 import { startInterval } from '../Tools/Interval'
 import Config from '../../Config'
 import { processID } from '../Runtime'
 import { coreCallTimeouts, coreRestarts } from '../Tools/Metrics'
+import { releaseThreadLocks } from '../Core/ArchiveLock'
+import type { CoreCommand, CoreMessage, CoreResponse } from '../Core/Protocol'
 
 // Answered as soon as the core reads them; a silent core must not leave callers waiting forever
 const DEFAULT_CALL_TIMEOUT_MS = 30000
 // Run for as long as the gallery or the archive takes
 const UNTIMED_COMMANDS: ReadonlySet<string> = new Set(['download.start', 'download.packFormat', 'download.extractArchive'])
+const RESTART_RETRY_MS = 5000
+const PING_CACHE_MS = 1000
 
 export interface DownloadConfig {
   hash: string
@@ -59,14 +63,7 @@ export interface SharedSessionData {
   lastActivityAt: number
 }
 
-const NULLABLE_SESSION_KEYS: ReadonlySet<keyof SharedSessionData> = new Set([
-  'downloadingBy',
-  'filename',
-  'downloadLink',
-  'lastDownloadStatus',
-  'lastPackStatus',
-  'lastLinkStatus'
-])
+const NULLABLE_SESSION_KEYS: ReadonlySet<keyof SharedSessionData> = new Set(['downloadingBy', 'filename', 'downloadLink', 'lastDownloadStatus', 'lastPackStatus', 'lastLinkStatus'])
 
 export interface ISessionStore {
   getOrCreate(id: string, hash: string): Promise<SharedSessionData>
@@ -82,25 +79,10 @@ export interface ISessionStore {
   getAll(): SharedSessionData[] | Promise<SharedSessionData[]>
 }
 
-interface GoCommand {
-  reqId: string
-  cmd: string
-  [key: string]: unknown
-}
-
-interface GoResponse {
-  reqId: string
-  type: 'result' | 'progress' | 'packStart'
-  ok?: boolean
-  error?: string
-  errorCode?: number
-  data?: unknown
-  value?: unknown
-  completed?: number
-  total?: number
-}
+type WorkerName = 'SessionWorker' | 'JobWorker'
 
 interface PendingRequest {
+  worker: WorkerName
   resolve: (value: unknown) => void
   reject: (error: Error) => void
   onProgress?: (completed: number, total: number) => void
@@ -115,181 +97,186 @@ interface CallOptions {
   timeoutMs?: number
 }
 
+interface CoreWorker {
+  worker: Worker
+  /** Resolves once the worker reports it finished after a shutdown command */
+  closed: Promise<void>
+}
+
+/** The worker's script: inside a compiled executable, built next to Main.js in an image, the source in a checkout */
+function workerScript(name: WorkerName): string {
+  const source = path.join(import.meta.dir, '..', 'Core', `${name}.ts`)
+  if (Bun.isStandaloneExecutable) return source
+  const candidates = [path.join(process.cwd(), 'Workers', `${name}.js`), source]
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[1]!
+}
+
 export class Core {
-  private coreDir: string
   private dbPath: string
-  private binaryPath: string
-  private proc: ChildProcess | null = null
-  private procStdin: NodeJS.WritableStream | null = null
-  private stdoutBuffer = ''
-  private handledTransportClose = new WeakSet<ChildProcess>()
+  private workers = new Map<WorkerName, CoreWorker>()
   private pending = new Map<string, PendingRequest>()
   private reqCounter = 0
-  private intentionalClose = false
-  private suppressRestart = false
-  private restarting = false
+  private closing = false
+  private restarting = new Set<WorkerName>()
+  private pingOkUntil = 0
+  private pinging: Promise<boolean> | null = null
+  /** Shortened by tests */
+  private restartRetryMs = RESTART_RETRY_MS
 
   readonly sessionStore: ISessionStore
   readonly downloadManager: CoreDownloadManager
 
-  constructor(binaryPath?: string) {
+  constructor() {
     const cwd = process.cwd()
-    const inCwd = (candidate: string): boolean => {
-      const resolved = path.resolve(candidate)
-      return resolved === cwd || resolved.startsWith(`${cwd}${path.sep}`)
-    }
-
-    const coreDirCandidates = [
-      process.env['CORE_DIR'],
-      path.join(cwd, 'Core')
-    ].filter((candidate): candidate is string => !!candidate && inCwd(candidate))
-
-    this.coreDir = coreDirCandidates.find((candidate) => fs.existsSync(path.join(candidate, 'go.mod'))) ?? path.join(cwd, 'Core')
-
-    this.dbPath = path.join(
-      cwd,
-      fs.existsSync(path.join(cwd, 'Server')) ? 'Server' : '',
-      'Cache',
-      'sessions.db'
-    )
-
-    const binaryCandidates = [
-      binaryPath,
-      process.env['CORE_BINARY_PATH'],
-      path.join(cwd, 'nzip-core'),
-      path.join(cwd, 'Core', 'nzip-core')
-    ].filter((candidate): candidate is string => !!candidate && inCwd(candidate))
-
-    this.binaryPath = binaryCandidates.find((candidate) => fs.existsSync(candidate)) ?? path.join(this.coreDir, 'nzip-core')
-
+    this.dbPath = path.join(cwd, fs.existsSync(path.join(cwd, 'Server')) ? 'Server' : '', 'Cache', 'sessions.db')
     this.sessionStore = new CoreSessionStore(this)
     this.downloadManager = new CoreDownloadManager(this)
   }
 
-  private shouldUseGoRun(): boolean {
-    if (process.env['NODE_ENV'] !== 'development') return false
-    if (!fs.existsSync(this.coreDir)) return false
-    return fs.existsSync(path.join(this.coreDir, 'go.mod'))
+  async start(): Promise<void> {
+    this.closing = false
+    // Both at once: each spawn waits for its worker to answer
+    await Promise.all((['SessionWorker', 'JobWorker'] as const).filter((name) => !this.workers.has(name)).map((name) => this.spawn(name)))
+    Log.info('Core: workers started')
   }
 
-  /** Spawn the Go process and start the read loop. */
-  async start(): Promise<void> {
-    if (this.proc && this.proc.exitCode === null) return
+  /** Starts one worker and waits until it answers */
+  private async spawn(name: WorkerName): Promise<CoreWorker> {
+    const worker = new Worker(workerScript(name), {
+      env: { ...process.env, NZIP_VERSION: Config.version, NZIP_PROCESS_ID: processID, NZIP_SESSION_DB: this.dbPath }
+    })
 
-    this.intentionalClose = false
-    const useGoRun = this.shouldUseGoRun()
-    if (!useGoRun && !fs.existsSync(this.binaryPath)) {
-      throw new Error(`Core: binary not found at ${this.binaryPath}`)
+    // Bun reports it, the types do not; it reads -1 once the worker has closed
+    const { threadId } = worker as Worker & { threadId: number }
+    let markClosed!: () => void
+    const closed = new Promise<void>((resolve) => (markClosed = resolve))
+    const entry: CoreWorker = { worker, closed }
+
+    worker.addEventListener('message', (event: MessageEvent<CoreMessage>) => {
+      if (event.data.type === 'closed') markClosed()
+      else this.handleResponse(event.data)
+    })
+    worker.addEventListener('error', (event) => {
+      Log.error(`Core: ${name} error: ${event.message}`)
+      this.failWorker(name, entry, 'worker error')
+    })
+    worker.addEventListener('close', () => {
+      // Its descriptors outlive it, and with them the archive locks it held
+      releaseThreadLocks(threadId)
+      markClosed()
+      if (!this.closing) this.failWorker(name, entry, 'worker exited')
+    })
+
+    this.workers.set(name, entry)
+    try {
+      await this.callStreaming({ cmd: 'ping' }, { timeoutMs: 10000 }, name)
+    } catch (error) {
+      // One that never answered is no worker: leaving it in the map would hide that nothing runs
+      this.discard(name, entry, 'worker did not start')
+      throw error
     }
+    return entry
+  }
 
-    const proc = useGoRun
-      ? spawn('go', ['run', '.'], {
-          cwd: this.coreDir,
-          stdio: ['pipe', 'pipe', 'inherit'],
-          env: {
-            ...process.env,
-            DB_PATH: this.dbPath,
-            NZIP_VERSION: Config.version,
-            NZIP_PROCESS_ID: processID,
-          },
-        })
-      : spawn(this.binaryPath, [], {
-          stdio: ['pipe', 'pipe', 'inherit'],
-          env: {
-            ...process.env,
-            DB_PATH: this.dbPath,
-            NZIP_VERSION: Config.version,
-            NZIP_PROCESS_ID: processID,
-          },
-        })
+  /** Stops a worker and fails the requests waiting on it, unless a replacement took its place */
+  private discard(name: WorkerName, entry: CoreWorker, reason: string): void {
+    entry.worker.terminate()
+    if (this.workers.get(name) !== entry) return
+    this.workers.delete(name)
+    this.rejectAll(new Error(`Core: ${name} unavailable (${reason})`), name)
+  }
 
-    if (useGoRun) {
-      Log.info('Core: starting via go run . (development mode)')
+  /** The worker's requests fail now, even while it is being replaced; it is replaced unless that is under way */
+  private failWorker(name: WorkerName, entry: CoreWorker, reason: string): void {
+    if (this.workers.get(name) !== entry) return
+    this.rejectAll(new Error(`Core: ${name} unavailable (${reason})`), name)
+    void this.restart(name, entry, reason)
+  }
+
+  /** Replaces a failed worker, trying again every few seconds until one starts or the core closes */
+  private async restart(name: WorkerName, entry: CoreWorker, reason: string): Promise<void> {
+    if (this.closing || this.restarting.has(name) || this.workers.get(name) !== entry) return
+    this.restarting.add(name)
+    this.pingOkUntil = 0
+    coreRestarts.inc()
+    Log.warn(`Core: ${name} ${reason} - restarting`)
+    this.discard(name, entry, reason)
+
+    try {
+      while (!this.closing) {
+        try {
+          const started = await this.spawn(name)
+          if (this.closing) this.discard(name, started, 'core closed')
+          else Log.info(`Core: ${name} restarted`)
+          return
+        } catch (error) {
+          Log.error(`Core: failed to restart ${name}: ${error}`)
+        }
+        // /healthz reports the core down meanwhile
+        await Bun.sleep(this.restartRetryMs)
+      }
+    } finally {
+      this.restarting.delete(name)
     }
-
-    this.proc = proc
-    this.procStdin = proc.stdin
-    this.stdoutBuffer = ''
-
-    proc.stdout.setEncoding('utf8')
-    proc.stdout.on('data', (chunk: string | Buffer) => {
-      this.handleStdoutChunk(typeof chunk === 'string' ? chunk : chunk.toString('utf8'))
-    })
-
-    proc.stdout.on('close', () => {
-      void this.handleTransportClose(proc, 'stdout closed')
-    })
-
-    proc.on('exit', (code, signal) => {
-      DebugLog(`Core: process exited (code=${code} signal=${signal})`)
-      void this.handleTransportClose(proc, `process exited (code=${code} signal=${signal})`)
-    })
-
-    proc.on('error', (err) => {
-      Log.error(`Core: process error: ${err}`)
-      void this.handleTransportClose(proc, 'process error')
-    })
-
-    // Give the process a moment to start up.
-    await this.delay(100)
-    Log.info('Core: process started')
   }
 
   /** Mark backend as entering shutdown to prevent auto-restart races. */
   prepareForShutdown(): void {
-    this.suppressRestart = true
+    this.closing = true
   }
 
-  /** Send a shutdown command and wait for the process to exit. */
   /**
+   * Asks both workers to finish, then stops them
    * @param exitTimeoutMs How long the core may finish its jobs after acknowledging; it waits up to 60 s for them
    */
   async close(exitTimeoutMs = 65000): Promise<void> {
-    this.suppressRestart = true
-    this.intentionalClose = true
-    try {
-      await this.callStreaming({ cmd: 'shutdown' }, { timeoutMs: 5000 })
-    } catch {
-      // ignore - process may already be exiting
-    }
-    const proc = this.proc
-    if (proc) {
-      await this.waitForExit(proc, exitTimeoutMs)
-      if (proc.exitCode === null) {
+    this.closing = true
+    await Promise.all(
+      [...this.workers].map(async ([name, entry]) => {
         try {
-          proc.kill('SIGKILL')
+          await this.callStreaming({ cmd: 'shutdown' }, { timeoutMs: 5000 }, name)
+          await Promise.race([entry.closed, Bun.sleep(exitTimeoutMs)])
         } catch {
-          // ignore
+          // The worker is stopped below either way
         }
-      }
-      this.proc = null
-      this.procStdin = null
-    }
+        entry.worker.terminate()
+      })
+    )
+    this.workers.clear()
     this.rejectAll(new Error('Core: closed'))
   }
 
-  /** Whether the process is running and not being replaced */
+  /** Whether both workers run and none is being replaced */
   isAlive(): boolean {
-    return !this.restarting && this.proc !== null && this.proc.exitCode === null && this.proc.signalCode === null
+    return this.restarting.size === 0 && this.workers.size === 2
   }
 
-  /** Round trip through the core's command loop */
+  /** Round trip through both workers' command loops; a success counts for a second, and callers share a ping in flight */
   async ping(timeoutMs = 2000): Promise<boolean> {
     if (!this.isAlive()) return false
+    if (performance.now() < this.pingOkUntil) return true
+    this.pinging ??= this.roundTrip(timeoutMs).finally(() => (this.pinging = null))
+    return this.pinging
+  }
+
+  private async roundTrip(timeoutMs: number): Promise<boolean> {
     try {
-      await this.callStreaming({ cmd: 'ping' }, { timeoutMs }, 5)
+      await Promise.all([this.callStreaming({ cmd: 'ping' }, { timeoutMs }, 'SessionWorker'), this.callStreaming({ cmd: 'ping' }, { timeoutMs }, 'JobWorker')])
+      this.pingOkUntil = performance.now() + PING_CACHE_MS
       return true
     } catch {
+      this.pingOkUntil = 0
       return false
     }
   }
 
-  private rejectAll(error: Error): void {
-    for (const [, pending] of this.pending) {
+  private rejectAll(error: Error, worker?: WorkerName): void {
+    for (const [reqId, pending] of this.pending) {
+      if (worker && pending.worker !== worker) continue
       if (pending.timer) clearTimeout(pending.timer)
+      this.pending.delete(reqId)
       pending.reject(error)
     }
-    this.pending.clear()
   }
 
   private settle(reqId: string): PendingRequest | undefined {
@@ -300,34 +287,27 @@ export class Core {
     return pending
   }
 
-  nextReqId(): string {
-    return `r${++this.reqCounter}`
-  }
-
-  /**
-   * Send a command and return a promise that resolves/rejects on the
-   * final "result" message.  Does NOT support progress notifications;
-   * use `callStreaming` for download.start.
-   */
-  call<T = unknown>(cmdFields: Omit<GoCommand, 'reqId'>): Promise<T> {
+  call<T = unknown>(cmdFields: Omit<CoreCommand, 'reqId'>): Promise<T> {
     return this.callStreaming<T>(cmdFields)
   }
 
   /**
-   * Send a command and return a promise.  Optionally accepts callbacks for
-   * streaming "progress" / "packStart" messages.
+   * Sends a command to the worker that owns it and resolves on its result.
+   * Progress and packStart messages go to the callbacks in opts.
    */
-  callStreaming<T = unknown>(cmdFields: Omit<GoCommand, 'reqId'>, opts?: CallOptions, retryCount = 0): Promise<T> {
+  callStreaming<T = unknown>(cmdFields: Omit<CoreCommand, 'reqId'>, opts?: CallOptions, target?: WorkerName): Promise<T> {
     return new Promise((resolve, reject) => {
-      const reqId = this.nextReqId()
-      const cmd = String(cmdFields['cmd'])
-      const timeoutMs = opts?.timeoutMs ?? (UNTIMED_COMMANDS.has(cmd) ? 0 : DEFAULT_CALL_TIMEOUT_MS)
-      const pending: PendingRequest = {
-        resolve: resolve as (v: unknown) => void,
-        reject,
-        onProgress: opts?.onProgress,
-        onPackStart: opts?.onPackStart
+      const cmd = cmdFields.cmd
+      const name = target ?? (cmd.startsWith('session.') ? 'SessionWorker' : 'JobWorker')
+      const entry = this.workers.get(name)
+      if (!entry) {
+        reject(new Error(this.closing ? 'Core: closed' : this.restarting.has(name) ? 'Core: restarting' : 'Core: not started'))
+        return
       }
+
+      const reqId = `r${++this.reqCounter}`
+      const timeoutMs = opts?.timeoutMs ?? (UNTIMED_COMMANDS.has(cmd) ? 0 : DEFAULT_CALL_TIMEOUT_MS)
+      const pending: PendingRequest = { worker: name, resolve: resolve as (value: unknown) => void, reject, onProgress: opts?.onProgress, onPackStart: opts?.onPackStart }
       if (timeoutMs > 0) {
         pending.timer = setTimeout(() => {
           if (this.pending.get(reqId) !== pending) return
@@ -337,146 +317,12 @@ export class Core {
         }, timeoutMs)
       }
       this.pending.set(reqId, pending)
-      try {
-        this.sendRaw({ reqId, ...cmdFields } as GoCommand)
-      } catch (err) {
-        this.settle(reqId)
-
-        if (this.shouldRetrySendError(err) && retryCount < 5 && !this.intentionalClose && !this.suppressRestart) {
-          if (this.isBrokenPipeError(err)) {
-            void this.restartProcess('broken pipe on write')
-          }
-          setTimeout(() => {
-            this.callStreaming<T>(cmdFields, opts, retryCount + 1).then(resolve).catch(reject)
-          }, 100 * (retryCount + 1))
-          return
-        }
-
-        reject(err instanceof Error ? err : new Error(String(err)))
-      }
+      DebugLog(`Core ->  [${reqId}] ${cmd}`)
+      entry.worker.postMessage({ reqId, ...cmdFields })
     })
   }
 
-  private sendRaw(cmd: GoCommand): void {
-    if (!this.proc || !this.procStdin) {
-      if (this.restarting) throw new Error('Core: restarting')
-      throw new Error(this.intentionalClose || this.suppressRestart ? 'Core: closed' : 'Core: not started')
-    }
-    const line = JSON.stringify(cmd) + '\n'
-    DebugLog(`Core ->  [${cmd.reqId}] ${cmd.cmd}`)
-    try {
-      this.procStdin.write(line)
-    } catch (err) {
-      if (this.isBrokenPipeError(err)) {
-        void this.restartProcess('broken pipe')
-      }
-      throw err
-    }
-  }
-
-  private isBrokenPipeError(err: unknown): boolean {
-    if (!err) return false
-    const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err)
-    return msg.includes('EPIPE') || msg.toLowerCase().includes('broken pipe')
-  }
-
-  private shouldRetrySendError(err: unknown): boolean {
-    if (!err) return false
-    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase()
-    return this.restarting || this.isBrokenPipeError(err) || msg.includes('not started') || msg.includes('restarting')
-  }
-
-  private async restartProcess(reason: string): Promise<void> {
-    if (this.restarting || this.suppressRestart || this.intentionalClose) return
-    this.restarting = true
-
-    coreRestarts.inc()
-
-    const proc = this.proc
-    this.proc = null
-    this.procStdin = null
-
-    this.rejectAll(new Error(`Core: process unavailable (${reason})`))
-
-    if (proc && proc.exitCode === null) {
-      try {
-        proc.kill('SIGKILL')
-      } catch {
-        // ignore
-      }
-      await this.waitForExit(proc, 500)
-    }
-
-    let failed = false
-    if (!this.suppressRestart && !this.intentionalClose) {
-      try {
-        await this.start()
-        Log.info('Core: process restarted successfully')
-      } catch (err) {
-        failed = true
-        Log.error(`Core: failed to restart process: ${err}`)
-      }
-    }
-
-    this.restarting = false
-
-    // Nothing else would bring it back; /healthz reports it down meanwhile
-    if (failed) {
-      setTimeout(() => void this.restartProcess('retry after a failed restart'), 5000)
-    }
-  }
-
-  private handleStdoutChunk(chunk: string): void {
-    this.stdoutBuffer += chunk
-    const lines = this.stdoutBuffer.split('\n')
-    this.stdoutBuffer = lines.pop() ?? ''
-
-    for (const line of lines) {
-      const trimmed = line.trim()
-      if (!trimmed) continue
-      try {
-        const resp: GoResponse = JSON.parse(trimmed)
-        this.handleResponse(resp)
-      } catch (err) {
-        Log.warn(`Core: failed to parse response: ${trimmed} - ${err}`)
-      }
-    }
-  }
-
-  private async handleTransportClose(proc: ChildProcess, reason: string): Promise<void> {
-    if (this.handledTransportClose.has(proc)) return
-    this.handledTransportClose.add(proc)
-
-    if (this.intentionalClose || this.suppressRestart) {
-      DebugLog(`Core: ${reason} (intentional shutdown)`)
-      if (this.proc === proc) {
-        this.proc = null
-        this.procStdin = null
-      }
-      return
-    }
-
-    Log.warn(`Core: ${reason} - restarting`)
-    if (this.proc === proc) {
-      this.proc = null
-      this.procStdin = null
-    }
-    await this.restartProcess(reason)
-  }
-
-  private delay(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms))
-  }
-
-  private async waitForExit(proc: ChildProcess, timeoutMs: number): Promise<void> {
-    if (proc.exitCode !== null) return
-    await Promise.race([
-      new Promise<void>((resolve) => proc.once('exit', () => resolve())),
-      this.delay(timeoutMs),
-    ])
-  }
-
-  private handleResponse(resp: GoResponse): void {
+  private handleResponse(resp: CoreResponse): void {
     const pending = this.pending.get(resp.reqId)
     if (!pending) {
       DebugLog(`Core <-  [${resp.reqId}] orphaned ${resp.type} (no pending request)`)
@@ -484,18 +330,15 @@ export class Core {
     }
 
     if (resp.type === 'progress') {
-      // DebugLog(`Core <-  [${resp.reqId}] progress ${resp.completed}/${resp.total}`)
       pending.onProgress?.(resp.completed ?? 0, resp.total ?? 0)
       return
     }
 
     if (resp.type === 'packStart') {
-      DebugLog(`Core <-  [${resp.reqId}] packStart`)
       pending.onPackStart?.()
       return
     }
 
-    // type === 'result'
     this.settle(resp.reqId)
 
     if (!resp.ok) {
@@ -510,9 +353,8 @@ export class Core {
       return
     }
 
-    DebugLog(`Core <-  [${resp.reqId}] result ok`)
-    // Scalar value (bool) or object data.
-    pending.resolve(resp.value !== undefined ? resp.value : resp.data ?? null)
+    // Scalar value (bool) or object data
+    pending.resolve(resp.value !== undefined ? resp.value : (resp.data ?? null))
   }
 }
 
@@ -577,11 +419,8 @@ class CoreSessionStore implements ISessionStore {
 }
 
 /**
- * Drop-in replacement for the TypeScript DownloadManager that delegates
- * all work to the Go backend process.
- *
- * Active download hashes are tracked locally so that hasActiveDownload()
- * can remain synchronous, matching the original DownloadManager interface.
+ * Runs downloads in the job worker. Active hashes are tracked here,
+ * so hasActiveDownload() stays synchronous.
  */
 export class CoreDownloadManager implements IDownloadManager {
   /** Hashes of currently-running download.start requests. */
@@ -593,7 +432,7 @@ export class CoreDownloadManager implements IDownloadManager {
     DebugLog(`Core: download.start ${config.hash} (${config.images.length} images, concurrency=${config.concurrentDownloads})`)
     this.active.add(config.hash)
 
-    // Poll config.isAborting() and forward abort signals to Go.
+    // Poll config.isAborting() and forward abort signals to the worker
     let abortSent = false
     const pollInterval = startInterval(() => {
       if (!abortSent && config.isAborting()) {
@@ -613,11 +452,11 @@ export class CoreDownloadManager implements IDownloadManager {
           downloadDir: config.downloadDir,
           filename: config.filename,
           concurrentDownloads: config.concurrentDownloads,
-          debug: config.debug ?? false,
+          debug: config.debug ?? false
         },
         {
           onProgress: config.onProgress,
-          onPackStart: config.onPackStart,
+          onPackStart: config.onPackStart
         }
       )
       DebugLog(`Core: download.start finished ${config.hash} success=${result.success}`)
@@ -642,9 +481,7 @@ export class CoreDownloadManager implements IDownloadManager {
   }
 
   cleanTempFiles(downloadDir: string, filename: string): void {
-    this.backend
-      .call({ cmd: 'download.cleanTempFiles', downloadDir, filename })
-      .catch((err) => Log.warn(`Core: cleanTempFiles error: ${err}`))
+    this.backend.call({ cmd: 'download.cleanTempFiles', downloadDir, filename }).catch((err) => Log.warn(`Core: cleanTempFiles error: ${err}`))
   }
 
   async packFormat(downloadDir: string, filename: string, hash: string, format: string, images: string[]): Promise<void> {

@@ -1,7 +1,11 @@
 import fs, { existsSync, watch, type FSWatcher } from 'fs'
 import path from 'path'
+import type { MiddlewareHandler } from 'hono'
+import { generateCookie, getCookie } from 'hono/cookie'
+import { parseAccept } from 'hono/utils/accept'
 
 import Log from '../Tools/Log'
+import type { AppEnv } from '../Render'
 
 export interface LanguageData {
   language: string
@@ -22,6 +26,7 @@ class Languages {
   private filePath: string
   private watcher: FSWatcher | null = null
   private reloadCallbacks: Array<() => void> = []
+  private menu: Array<{ code: string; name: string; symbol: string; tag: string }> | null = null
 
   /**
    * Creates an instance of Languages.
@@ -52,7 +57,8 @@ class Languages {
       return
     }
 
-    const files = fs.readdirSync(langDir).filter(file => file.endsWith('.json'))
+    this.menu = null
+    const files = fs.readdirSync(langDir).filter((file) => file.endsWith('.json'))
 
     for (const file of files) {
       const langCode = file.replace('.json', '')
@@ -193,9 +199,9 @@ class Languages {
    * @returns An array of language objects with code, name, symbol and BCP 47 tag.
    */
   public getLanguageMenu(): Array<{ code: string; name: string; symbol: string; tag: string }> {
-    return this.getAvailableLanguages()
+    return (this.menu ??= this.getAvailableLanguages()
       .sort((a, b) => (a.code === 'en_us' ? -1 : b.code === 'en_us' ? 1 : a.name.localeCompare(b.name)))
-      .map((lang) => ({ ...lang, tag: toLocaleTag(lang.code) }))
+      .map((lang) => ({ ...lang, tag: toLocaleTag(lang.code) })))
   }
 
   /**
@@ -244,6 +250,120 @@ class Languages {
 export function toLocaleTag(code: string): string {
   const [language, region] = code.split('_')
   return region ? `${language.toLowerCase()}-${region.toUpperCase()}` : language.toLowerCase()
+}
+
+/**
+ * Map a language tag to a language file ("ja" → ja_jp, "es-MX" → es_es, "zh-Hans" → zh_cn)
+ * @param lang Language tag
+ * @param supported Available language codes
+ * @returns The matching code, or the normalized tag
+ */
+export function matchLanguage(lang: string, supported: string[]): string {
+  const code = lang.toLowerCase().replace(/-/g, '_')
+  if (supported.includes(code)) return code
+
+  const [base, ...rest] = code.split('_')
+  if (base === 'zh') {
+    const traditional = rest.some((part) => ['tw', 'hk', 'mo', 'hant'].includes(part))
+    const target = traditional ? 'zh_tw' : 'zh_cn'
+    return supported.includes(target) ? target : code
+  }
+
+  const alias = base === 'in' ? 'id' : base
+  return supported.find((candidate) => candidate.split('_')[0] === alias) ?? code
+}
+
+export interface LanguageDetectorOptions {
+  supportedLanguages: string[]
+  fallbackLanguage: string
+  /** Query string parameter, cookie and header that carry the language */
+  lookupQueryString: string
+  lookupCookie: string
+  lookupFromHeaderKey: string
+  /** Turns a tag the visitor sent into a supported code (or something unsupported) */
+  convertDetectedLanguage: (lang: string) => string
+  cookieOptions: Parameters<typeof generateCookie>[2]
+}
+
+/**
+ * Language middleware: `?lang=`, then the language cookie, then Accept-Language. Sets the language
+ * on the context and refreshes the cookie when one of them named a supported language.
+ * Same answers as Hono's languageDetector with these options, with the lookups remembered.
+ */
+export function languageDetector(options: LanguageDetectorOptions): MiddlewareHandler<AppEnv> {
+  const supported = options.supportedLanguages
+  const lowered = supported.map((code) => code.toLowerCase())
+  const MEMO_MAX = 500
+  // A visitor can send values of any length; longer ones are worked out each time instead of kept
+  const MEMO_KEY_MAX = 256
+  const tagMemo = new Map<string, string | null>()
+  const headerMemo = new Map<string, string | null>()
+  const cookies = new Map<string, string>()
+
+  const remember = <V>(memo: Map<string, V>, key: string, value: V): V => {
+    if (key.length > MEMO_KEY_MAX) return value
+    if (memo.size >= MEMO_MAX) memo.clear()
+    memo.set(key, value)
+    return value
+  }
+
+  const normalize = (raw: string | undefined): string | null => {
+    if (!raw) return null
+    const known = tagMemo.get(raw)
+    if (known !== undefined) return known
+
+    let found: string | null = null
+    try {
+      const wanted = options.convertDetectedLanguage(raw.trim()).toLowerCase()
+      const exact = lowered.indexOf(wanted)
+      if (exact !== -1) {
+        found = supported[exact]!
+      } else {
+        // A longer supported code that is a "-" prefix of the tag ("zh-hans" → "zh")
+        let best = -1
+        for (let i = 0; i < lowered.length; i++) {
+          const candidate = lowered[i]!
+          if (candidate.length < wanted.length && candidate.length > (best === -1 ? -1 : lowered[best]!.length) && wanted.startsWith(candidate) && wanted[candidate.length] === '-') best = i
+        }
+        if (best !== -1) found = supported[best]!
+      }
+    } catch {
+      found = null
+    }
+    return remember(tagMemo, raw, found)
+  }
+
+  const fromHeader = (header: string | undefined): string | null => {
+    if (!header) return null
+    const known = headerMemo.get(header)
+    if (known !== undefined) return known
+
+    let found: string | null = null
+    try {
+      for (const { type, q } of parseAccept(header)) {
+        if (q === 0) continue
+        found = normalize(type)
+        if (found) break
+      }
+    } catch {
+      found = null
+    }
+    return remember(headerMemo, header, found)
+  }
+
+  return async (c, next) => {
+    const detected = normalize(c.req.query(options.lookupQueryString)) ?? normalize(getCookie(c, options.lookupCookie)) ?? fromHeader(c.req.header(options.lookupFromHeaderKey))
+    c.set('language', detected ?? options.fallbackLanguage)
+    if (detected) {
+      let cookie = cookies.get(detected)
+      if (cookie === undefined) {
+        cookie = generateCookie(options.lookupCookie, detected, options.cookieOptions)
+        cookies.set(detected, cookie)
+      }
+      c.header('Set-Cookie', cookie, { append: true })
+    }
+    await next()
+  }
 }
 
 export default new Languages()

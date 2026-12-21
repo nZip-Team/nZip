@@ -42,7 +42,8 @@
     "Copy link": "リンクをコピー",
     "Link copied": "リンクをコピーしました",
     "Format": "形式",
-    "Ready to download": "ダウンロードの準備ができました"
+    "Ready to download": "ダウンロードの準備ができました",
+    "Queued, position {position}": "待機中、{position} 番目"
   },
   "Error": {
     "Error": "エラー",
@@ -107,6 +108,10 @@
     "Popular all time": "歴代の人気",
     "results": "件の結果",
     "No results.": "結果がありません。",
+    "Check the tag spelling or remove a filter.": "タグの綴りを確認するか、フィルターを外してください。",
+    "Try fewer characters or another spelling.": "文字数を減らすか、別の表記を試してください。",
+    "Try fewer words.": "単語を減らしてください。",
+    "Check the spelling or try different words.": "綴りを確認するか、別の単語を試してください。",
     "pages": "ページ",
     "Previous": "前へ",
     "Next": "次へ",
@@ -116,6 +121,7 @@
     "Download": "ダウンロード",
     "Too many searches. Please wait {seconds} seconds and try again.": "検索回数が多すぎます。{seconds} 秒待ってからもう一度お試しください。",
     "Queued": "待機中",
+    "Queued, position {position}": "待機中、{position} 番目",
     "Too many downloads at once. Waiting a minute before continuing…": "同時ダウンロードが多すぎます。1 分待ってから続行します…",
     "Server busy or rate limited. Try again later.": "サーバーが混み合っているか、レート制限されています。後でもう一度お試しください。",
     "{count} pages missing": "{count} ページ欠落",

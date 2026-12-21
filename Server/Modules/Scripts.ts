@@ -123,7 +123,7 @@ class Scripts {
 
       format: 'esm',
       target: 'browser',
-      minify: true,
+      minify: true
     })
 
     this.writeManifest()

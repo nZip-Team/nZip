@@ -21,6 +21,103 @@ async function fileVersion(fullPath: string, file: ReturnType<typeof Bun.file>):
   return version
 }
 
+// Files up to this size are kept in memory
+const KEEP_MAX_BYTES = 1024 * 1024
+// How long a kept file is trusted before its modification time is looked at again
+const RECHECK_MS = 60000
+
+const STATIC_DIRS: Record<string, { type: string; cacheControl: (version: string, query: string | null) => string }> = {
+  Scripts: { type: 'text/javascript', cacheControl: () => IMMUTABLE },
+  // Immutable only for this replica's version: during a rolling update the other one may get the new URL first
+  Styles: { type: 'text/css', cacheControl: (version, query) => (query === version ? IMMUTABLE : REVALIDATE) },
+  Images: { type: 'auto', cacheControl: () => IMAGES }
+}
+
+interface Kept {
+  bytes: ArrayBuffer
+  modified: number
+  checkedAt: number
+  type: string
+  version: string
+  etag: string
+}
+
+/** Whether an If-None-Match header names this entity tag */
+function matchesETag(header: string, etag: string): boolean {
+  if (header === '*') return true
+  for (const candidate of header.split(',')) {
+    const tag = candidate.trim()
+    if (tag === etag || tag === `W/${etag}`) return true
+  }
+  return false
+}
+
+/**
+ * Serves GET and HEAD of /Scripts, /Styles and /Images from memory with a content ETag; the files do not change while the
+ * server runs. Anything it does not know (unknown or large files, ranges, odd names, development)
+ * is left to the routes below.
+ * @param appDir The App directory
+ * @returns A function that answers a request, or null when it is not for it
+ */
+export function createStaticServer(appDir: string): (req: Request, pathname: string) => Promise<Response | null> | Response | null {
+  const kept = new Map<string, Kept>()
+
+  const lookup = async (dir: string, name: string): Promise<Kept | null> => {
+    const key = `${dir}/${name}`
+    const known = kept.get(key)
+    const now = Date.now()
+    if (known && now - known.checkedAt < RECHECK_MS) return known
+
+    const fullPath = sanitizePath(name, `${appDir}/${dir}`)
+    if (!fullPath) return null
+    const file = Bun.file(fullPath)
+    try {
+      const stat = await file.stat()
+      if (!stat.isFile() || stat.size > KEEP_MAX_BYTES) {
+        kept.delete(key)
+        return null
+      }
+      if (known && known.modified === stat.mtimeMs) {
+        known.checkedAt = now
+        return known
+      }
+      const bytes = await file.arrayBuffer()
+      const version = Bun.hash(bytes).toString(36)
+      const entry: Kept = { bytes, modified: stat.mtimeMs, checkedAt: now, type: STATIC_DIRS[dir]!.type === 'auto' ? file.type : STATIC_DIRS[dir]!.type, version, etag: `"${version}"` }
+      kept.set(key, entry)
+      return entry
+    } catch {
+      kept.delete(key)
+      return null
+    }
+  }
+
+  const respond = (req: Request, dir: string, entry: Kept): Response => {
+    const query = dir === 'Styles' && req.url.includes('?') ? new URL(req.url).searchParams.get('v') : null
+    const headers = { 'Content-Type': entry.type, 'Cache-Control': STATIC_DIRS[dir]!.cacheControl(entry.version, query), ETag: entry.etag }
+
+    const condition = req.headers.get('if-none-match')
+    if (condition && matchesETag(condition, entry.etag)) return new Response(null, { status: 304, headers })
+    const full = { ...headers, 'Content-Length': String(entry.bytes.byteLength) }
+    return new Response(req.method === 'HEAD' ? null : entry.bytes, { headers: full })
+  }
+
+  return (req, pathname) => {
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || Config.development || req.headers.has('range')) return null
+    const second = pathname.indexOf('/', 1)
+    if (second === -1) return null
+    const dir = pathname.slice(1, second)
+    if (!Object.hasOwn(STATIC_DIRS, dir)) return null
+    const name = pathname.slice(second + 1)
+    // One plain file name: anything else gets the full path handling of the routes
+    if (!/^[\w.-]+$/.test(name) || name === '.' || name === '..') return null
+
+    const known = kept.get(`${dir}/${name}`)
+    if (known && Date.now() - known.checkedAt < RECHECK_MS) return respond(req, dir, known)
+    return lookup(dir, name).then((entry) => (entry ? respond(req, dir, entry) : null))
+  }
+}
+
 export default function registerStatic(app: Hono<AppEnv>, deps: { appDir: string }): void {
   // Bundled as [name]-[hash].js, so a name always means the same contents
   app.get('/Scripts/:script', (c) =>

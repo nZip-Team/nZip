@@ -19,57 +19,71 @@ const THEME_COLORS = { dark: '#000000', light: '#ffffff' }
 // Cookie preferences applied before paint (blur off, forced theme); Server/Scripts/Preferences.ts keeps them in sync
 const PREFERENCES_SCRIPT = `(function(){var c=document.cookie,r=document.documentElement;if(/(?:^|;\\s*)blur=0(?:;|$)/.test(c))r.classList.add('no-blur');var m=c.match(/(?:^|;\\s*)theme=(light|dark)(?:;|$)/);if(m){r.setAttribute('data-theme',m[1]);document.querySelectorAll('meta[name="theme-color"]').forEach(function(e){e.setAttribute('content',m[1]==='light'?'${THEME_COLORS.light}':'${THEME_COLORS.dark}')})}})()`
 
+/** Escapes text and attribute values the way hono/jsx does */
+export function escapeHTML(value: string): string {
+  return Bun.escapeHTML(value).replaceAll('&#x27;', '&#39;')
+}
+
+/** Everything of the head that only depends on the language */
+interface LanguageHead {
+  /** From the doctype to the last preconnect link */
+  start: string
+  ogLocale: string
+}
+
+const languageHeads = new Map<string, LanguageHead>()
+
+function languageHead(code: string): LanguageHead {
+  let head = languageHeads.get(code)
+  if (!head) {
+    const tag = toLocaleTag(code)
+    head = {
+      start: `<!DOCTYPE html><html lang="${escapeHTML(tag)}" data-language="${escapeHTML(code)}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>${PRECONNECT_ORIGINS.map((origin) => `<link rel="preconnect" href="${escapeHTML(origin)}"/>`).join('')}`,
+      ogLocale: `<meta property="og:locale" content="${escapeHTML(tag.replace('-', '_'))}"/>`
+    }
+    languageHeads.set(code, head)
+  }
+  return head
+}
+
+const OPEN_GRAPH = `<meta property="og:type" content="website"/><meta property="og:site_name" content="nZip"/>`
+const OG_IMAGE = ORIGIN ? `<meta property="og:image" content="${escapeHTML(`${ORIGIN}/Images/logo.png`)}"/>` : ''
+
+// From the color scheme to the end of the head
+const HEAD_END = `<meta name="twitter:card" content="summary"/><meta name="color-scheme" content="dark light"/>` + `<meta name="theme-color" content="${THEME_COLORS.dark}" media="(prefers-color-scheme: dark)"/>` + `<meta name="theme-color" content="${THEME_COLORS.light}" media="(prefers-color-scheme: light)"/>` + `<link rel="icon" href="/Images/icon.ico"/><link rel="apple-touch-icon" href="/Images/icon.png"/><link rel="manifest" href="/manifest.webmanifest"/>` + `<link rel="stylesheet" href="/Styles/Main.css?v=${escapeHTML(STYLE_VERSION)}"/>` + `<script>${PREFERENCES_SCRIPT}</script></head>`
+
+const LIVE_RELOAD = Config.development ? `<script>${LIVE_RELOAD_CLIENT}</script>` : ''
+
 /**
- * Frame component that wraps around each page's content to provide a consistent HTML structure.
+ * Frame that wraps around each page's content to provide a consistent HTML structure.
+ * Written as strings: it runs for every page that is not served from a cache.
  * @param page The page object containing title, description, keywords, and content.
  * @param args Additional arguments, including optional analytics script URL.
  * @returns A complete HTML document as a string.
  */
 export default (page: ReturnType<PageModule>, args: { analytics?: string | null; lang?: string }) => {
   const code = args.lang || 'en_us'
-  const url = ORIGIN && page.path ? ORIGIN + page.path : ''
+  const url = ORIGIN && page.path ? escapeHTML(ORIGIN + page.path) : ''
+  const language = languageHead(code)
 
-  const html = (
-    <html lang={toLocaleTag(code)} data-language={code}>
-      <head>
-        <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        {PRECONNECT_ORIGINS.map((origin) => (
-          <link rel="preconnect" href={origin} />
-        ))}
-        <title>{page.title}</title>
-        <meta name="title" content={page.title} />
-        <meta name="description" content={page.description} />
-        {page.keywords && <meta name="keywords" content={page.keywords} />}
-        {page.noindex && <meta name="robots" content="noindex" />}
-        {url && <link rel="canonical" href={url} />}
+  const title = escapeHTML(page.title)
+  const description = escapeHTML(page.description)
 
-        <meta property="og:type" content="website" />
-        <meta property="og:site_name" content="nZip" />
-        <meta property="og:title" content={page.title} />
-        <meta property="og:description" content={page.description} />
-        <meta property="og:locale" content={toLocaleTag(code).replace('-', '_')} />
-        {url && <meta property="og:url" content={url} />}
-        {/* Only ever the site logo, never a gallery cover */}
-        {ORIGIN && <meta property="og:image" content={`${ORIGIN}/Images/logo.png`} />}
-        <meta name="twitter:card" content="summary" />
+  let head =
+    language.start +
+    `<title>${title}</title><meta name="title" content="${title}"/><meta name="description" content="${description}"/>` +
+    (page.keywords ? `<meta name="keywords" content="${escapeHTML(page.keywords)}"/>` : '') +
+    (page.noindex ? `<meta name="robots" content="noindex"/>` : '') +
+    (url ? `<link rel="canonical" href="${url}"/>` : '') +
+    OPEN_GRAPH +
+    `<meta property="og:title" content="${title}"/><meta property="og:description" content="${description}"/>` +
+    language.ogLocale +
+    (url ? `<meta property="og:url" content="${url}"/>` : '') +
+    // Only ever the site logo, never a gallery cover
+    OG_IMAGE +
+    HEAD_END
 
-        <meta name="color-scheme" content="dark light" />
-        <meta name="theme-color" content={THEME_COLORS.dark} media="(prefers-color-scheme: dark)" />
-        <meta name="theme-color" content={THEME_COLORS.light} media="(prefers-color-scheme: light)" />
+  if (args.analytics) head = head.replace('</head>', () => args.analytics + '</head>')
 
-        <link rel="icon" href="/Images/icon.ico" />
-        <link rel="apple-touch-icon" href="/Images/icon.png" />
-        <link rel="manifest" href="/manifest.webmanifest" />
-        <link rel="stylesheet" href={`/Styles/Main.css?v=${STYLE_VERSION}`} />
-        <script dangerouslySetInnerHTML={{ __html: PREFERENCES_SCRIPT }} />
-      </head>
-      <body className={page.bodyClass}>
-        {page.content}
-        {Config.development && <script dangerouslySetInnerHTML={{ __html: LIVE_RELOAD_CLIENT }}></script>}
-      </body>
-    </html>
-  ).toString()
-
-  return '<!DOCTYPE html>' + html.replace('</head>', (args.analytics || '') + '</head>')
+  return `${head}<body${page.bodyClass ? ` class="${escapeHTML(page.bodyClass)}"` : ''}>${page.content}${LIVE_RELOAD}</body></html>`
 }

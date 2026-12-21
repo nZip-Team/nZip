@@ -90,7 +90,7 @@ export default class Janitor {
     }
   }
 
-  /** Download directories without a session anywhere, and sessions whose archive is gone */
+  /** Download directories without a session anywhere, leftover temp files in the others, and sessions whose archive is gone */
   private async cleanOrphanedDownloads(): Promise<void> {
     const downloadDir = this.deps.downloadDir
     if (!fs.existsSync(downloadDir)) return
@@ -105,9 +105,12 @@ export default class Janitor {
       .map((dirent) => dirent.name)
 
     for (const hash of directories) {
-      if (activeHashes.has(hash) || this.registry.get(hash) || this.formats.isPacking(hash) || this.deps.archives.isUploading(hash)) continue
-
       const dirPath = path.join(downloadDir, hash)
+      if (activeHashes.has(hash) || this.registry.get(hash) || this.formats.isPacking(hash) || this.deps.archives.isUploading(hash)) {
+        // A killed replica leaves the temp file of its zip behind in a directory that still has a session
+        this.deps.downloadManager.cleanTempFiles(dirPath, '')
+        continue
+      }
       try {
         if (now - fs.statSync(dirPath).mtimeMs < ORPHAN_MIN_AGE_MS) continue
       } catch {

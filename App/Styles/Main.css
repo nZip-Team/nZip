@@ -7,12 +7,12 @@ html {
 }
 
 :lang(zh) * {
-  font-family: "SFMono-Regular", "Noto Sans Mono", Consolas, Menlo, "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", monospace;
+  font-family: 'SFMono-Regular', 'Noto Sans Mono', Consolas, Menlo, 'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', monospace;
 }
 
 :lang(zh-CN) *,
 :lang(zh-Hans) * {
-  font-family: "SFMono-Regular", "Noto Sans Mono", Consolas, Menlo, "Noto Sans SC", "Microsoft YaHei", "PingFang SC", monospace;
+  font-family: 'SFMono-Regular', 'Noto Sans Mono', Consolas, Menlo, 'Noto Sans SC', 'Microsoft YaHei', 'PingFang SC', monospace;
 }
 
 :root {
@@ -61,7 +61,7 @@ body {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  min-height: 100dvh;
+  min-height: 100svh;
   padding: 2rem 0;
 }
 
@@ -91,12 +91,6 @@ a {
   margin: 0px;
 }
 
-.button {
-  user-select: none;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
 .language-button {
   width: 100%;
   padding: 0.75rem;
@@ -110,12 +104,12 @@ a {
   transition: all 0.3s;
 }
 
-.language-button[data-current="true"] {
+.language-button[data-current='true'] {
   background: var(--text_color);
   color: var(--background_color);
 }
 
-.language-button:hover:not([data-current="true"]) {
+.language-button:hover:not([data-current='true']) {
   background: color-mix(in srgb, var(--text_color), transparent 85%);
 }
 
@@ -139,8 +133,12 @@ a {
   .page-center {
     padding-top: 4.5rem;
   }
-  .cover-image {
-    height: 90dvw !important;
+  .download-page {
+    justify-content: flex-start;
+  }
+  .download-page .cover-image {
+    height: 90vw;
+    max-width: 90vw;
   }
   .text.title {
     max-width: 90vw !important;
@@ -189,7 +187,6 @@ a {
   filter: blur(2.5px);
   transition: filter 0.3s;
 }
-
 
 .search-card-title {
   display: -webkit-box;
@@ -287,7 +284,9 @@ select {
   appearance: none;
   padding-right: 1.8rem !important;
   background-image: linear-gradient(45deg, transparent 50%, var(--text_color) 50%), linear-gradient(135deg, var(--text_color) 50%, transparent 50%);
-  background-position: right 0.9rem center, right 0.6rem center;
+  background-position:
+    right 0.9rem center,
+    right 0.6rem center;
   background-size: 0.3rem 0.3rem;
   background-repeat: no-repeat;
 }
@@ -400,12 +399,24 @@ select {
   text-align: center;
 }
 
-.suggest-badge[data-type='artist'] { --badge: #f0a35e; }
-.suggest-badge[data-type='group'] { --badge: #c48cf0; }
-.suggest-badge[data-type='parody'] { --badge: #6fc3f0; }
-.suggest-badge[data-type='character'] { --badge: #7ed99b; }
-.suggest-badge[data-type='language'] { --badge: #f0d36f; }
-.suggest-badge[data-type='category'] { --badge: #f07f8f; }
+.suggest-badge[data-type='artist'] {
+  --badge: #f0a35e;
+}
+.suggest-badge[data-type='group'] {
+  --badge: #c48cf0;
+}
+.suggest-badge[data-type='parody'] {
+  --badge: #6fc3f0;
+}
+.suggest-badge[data-type='character'] {
+  --badge: #7ed99b;
+}
+.suggest-badge[data-type='language'] {
+  --badge: #f0d36f;
+}
+.suggest-badge[data-type='category'] {
+  --badge: #f07f8f;
+}
 
 .suggest-count {
   flex: none;
@@ -533,7 +544,9 @@ select {
 .cover-image {
   display: block;
   width: auto;
-  height: clamp(35rem, 70dvh, 56rem);
+  height: clamp(35rem, 70svh, 56rem);
+  aspect-ratio: 5 / 7;
+  object-fit: contain;
   border-radius: 0.25rem;
   filter: blur(2.5px);
   transition: filter 0.5s;
@@ -632,10 +645,26 @@ select {
   opacity: 0.5;
 }
 
+/* The script reveals the button once it runs; keep its row so the results below do not jump */
+.search-batch[hidden] {
+  display: inline-block;
+  visibility: hidden;
+}
+
+/* A batch can be rate limited long after a click; keep its notice out of the results layout. */
 .search-status {
-  margin-bottom: 1rem;
+  position: fixed;
+  z-index: 5;
+  inset: auto 1rem max(1rem, env(safe-area-inset-bottom));
+  max-width: 34rem;
+  margin-inline: auto;
+  padding: 0.75rem;
+  border: 0.1rem solid var(--warning_color);
+  border-radius: 0.25rem;
+  background: var(--background_color);
   color: var(--warning_color);
   font-size: 1rem;
+  pointer-events: none;
 }
 
 .search-status:empty {

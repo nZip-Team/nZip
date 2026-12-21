@@ -3,8 +3,10 @@ import type { Hono } from 'hono'
 import Config from '../../Config'
 
 import Languages from '../Modules/Language'
-import { Page, getLang, type AppEnv } from '../Render'
+import { Page, PageFrom, StaticPage, getLang, type AppEnv } from '../Render'
 import { getIP } from '../Tools/ClientIP'
+import { galleryIDFromSearch } from '../Tools/GalleryID'
+import { searchKind } from '../Tools/SearchKind'
 import Log from '../Tools/Log'
 import { rateLimited } from '../Tools/Metrics'
 import RateLimiter from '../Tools/RateLimiter'
@@ -23,12 +25,12 @@ export default function registerSearch(app: Hono<AppEnv>, deps: { nh: NH }): voi
     const query = (c.req.query('q') ?? '').trim().slice(0, 200)
     const sort = SORTS.find((value) => value === c.req.query('sort')) ?? 'date'
     const page = Math.min(Math.max(parseInt(c.req.query('page') ?? '1', 10) || 1, 1), 10000)
-    const empty = { query, sort, page, numPages: 0, total: 0, results: [], api: Config.apiHost }
+    const empty = { query, kind: searchKind(query), sort, page, numPages: 0, total: 0, results: [], api: Config.apiHost }
 
-    if (!query) return Page(c, 'Search', empty)
+    if (!query) return page === 1 ? StaticPage(c, 'Search', empty) : Page(c, 'Search', empty)
 
-    const direct = query.match(/^(?:(?:https?:\/\/)?(?:www\.)?nhentai\.(?:net|zip)\/g\/)?(\d+)\/?$/i)
-    if (direct) return c.redirect(`/g/${direct[1]}`)
+    const galleryID = galleryIDFromSearch(query)
+    if (galleryID) return c.redirect(`/g/${galleryID}`)
 
     const ip = getIP(c)
     const limited = searchLimiters.find((limiter) => !limiter.allow(ip))
@@ -44,17 +46,27 @@ export default function registerSearch(app: Hono<AppEnv>, deps: { nh: NH }): voi
 
     try {
       const data = await deps.nh.search(query, page, sort)
-      const results = data.result
-        .filter((gallery) => !gallery.blacklisted)
-        .map((gallery) => ({
-          id: gallery.id,
-          title: gallery.english_title || gallery.japanese_title || String(gallery.id),
-          thumbnail: `${Config.imageHost}/${gallery.thumbnail}`,
-          width: gallery.thumbnail_width,
-          height: gallery.thumbnail_height,
-          pages: gallery.num_pages
-        }))
-      return Page(c, 'Search', { ...empty, numPages: data.num_pages, total: data.total, results })
+      return PageFrom(
+        c,
+        'Search',
+        () => ({
+          ...empty,
+          numPages: data.num_pages,
+          total: data.total,
+          results: data.result
+            .filter((gallery) => !gallery.blacklisted)
+            .map((gallery) => ({
+              id: gallery.id,
+              title: gallery.english_title || gallery.japanese_title || String(gallery.id),
+              thumbnail: `${Config.imageHost}/${gallery.thumbnail}`,
+              width: gallery.thumbnail_width,
+              height: gallery.thumbnail_height,
+              pages: gallery.num_pages
+            }))
+        }),
+        data,
+        `${query}\0${sort}\0${page}`
+      )
     } catch (error) {
       Log.warn(`Search failed: ${error}`)
       c.status(502)

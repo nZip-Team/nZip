@@ -19,6 +19,8 @@ export interface DownloadSession {
   lastDownloadBuffer?: Buffer
   lastPackBuffer?: Buffer
   lastLinkBuffer?: Buffer
+  /** Place in the start queue of this instance while the start waits for a slot */
+  queuedPosition?: number
   downloadLink?: string
   isAborting: boolean
   /** Another instance took the download lock over while this one was downloading */
@@ -29,6 +31,10 @@ export interface DownloadSession {
   lockRefreshTimer?: IntervalHandle
   followTimer?: IntervalHandle
   lastDownloadPersistAt: number
+  lastProgressAt: number
+  /** The newest progress that waits for the next send */
+  pendingProgress?: { completed: number; total: number }
+  progressTimer?: ReturnType<typeof setTimeout>
 }
 
 /** Shared by the parts of the WebSocket handler */
@@ -108,8 +114,10 @@ export default class SessionRegistry {
       downloadLink: shared.downloadLink ?? undefined,
       isAborting: shared.isAborting,
       lastAccessTime: Date.now(),
-      lastTouchAt: 0,
-      lastDownloadPersistAt: 0
+      // getOrCreate has just refreshed the shared session
+      lastTouchAt: Date.now(),
+      lastDownloadPersistAt: 0,
+      lastProgressAt: 0
     }
 
     this.sessions.set(hash, session)
@@ -138,7 +146,11 @@ export default class SessionRegistry {
     session.lastDownloadBuffer = undefined
     session.lastPackBuffer = undefined
     session.lastLinkBuffer = undefined
+    session.queuedPosition = undefined
     session.lastDownloadPersistAt = 0
+    clearTimeout(session.progressTimer)
+    session.progressTimer = undefined
+    session.pendingProgress = undefined
   }
 
   /** The shared counterpart of reset() */
@@ -165,6 +177,7 @@ export default class SessionRegistry {
     session.downloadLink = undefined
     session.filename = undefined
     session.downloadPromise = undefined
+    for (const client of session.clients) client.unsubscribe(session.hash)
     session.clients.clear()
 
     // A newer session for the same gallery may have replaced this one
@@ -179,7 +192,8 @@ export default class SessionRegistry {
   async ensureZipExists(session: DownloadSession): Promise<ArchiveState> {
     if (!session.downloadCompleted || !session.filename) return 'exists'
 
-    const state = await this.deps.archives.status(session.hash, session.filename)
+    // An indexed archive is taken as present: a stale row heals at the first download, which asks the bucket itself
+    const state = await this.deps.archives.status(session.hash, session.filename, { trustIndex: true })
     if (state !== 'missing') return state
 
     Log.warn(`WS Missing Zip Reset: ${session.id} - ${session.filename}`)
@@ -233,7 +247,7 @@ export default class SessionRegistry {
   }
 
   pruneClients(session: DownloadSession): void {
-    for (const client of Array.from(session.clients)) {
+    for (const client of session.clients) {
       if (client.readyState !== 1) session.clients.delete(client)
     }
   }

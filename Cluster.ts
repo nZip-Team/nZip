@@ -1,24 +1,24 @@
-import { spawn, type ChildProcess } from "child_process"
-import { existsSync } from "fs"
+import { spawn, type ChildProcess } from 'child_process'
+import { existsSync } from 'fs'
 
-import Log from "./Server/Tools/Log"
-import Scripts from "./Server/Modules/Scripts"
-import Config from "./Config"
+import Log from './Server/Tools/Log'
+import Scripts from './Server/Modules/Scripts'
+import Config from './Config'
 
 await Scripts.bundle()
 
-const mainFile = existsSync("./Main.js") ? "./Main.js" : "./Main.ts"
+const mainFile = existsSync('./Main.js') ? './Main.js' : './Main.ts'
 
 const cpus = (process.argv[2] && parseInt(process.argv[2])) || 2
 const buns: ChildProcess[] = new Array(cpus)
 let isShuttingDown = false
 
 function spawnWorker(i: number): void {
-  const worker = spawn("bun", [mainFile], {
-    stdio: "inherit",
+  const worker = spawn('bun', [mainFile], {
+    stdio: 'inherit',
     env: {
       ...process.env,
-      SKIP_BUNDLE: "true",
+      SKIP_BUNDLE: 'true',
       CLUSTER_ID: String(i),
       CLUSTER_COUNT: String(cpus)
     }
@@ -71,6 +71,6 @@ async function shutdown(signal: string) {
   process.exit(0)
 }
 
-process.on("SIGTERM", () => shutdown('SIGTERM'))
-process.on("SIGINT", () => shutdown('SIGINT'))
-process.on("SIGHUP", () => shutdown('SIGHUP'))
+process.on('SIGTERM', () => shutdown('SIGTERM'))
+process.on('SIGINT', () => shutdown('SIGINT'))
+process.on('SIGHUP', () => shutdown('SIGHUP'))

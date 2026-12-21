@@ -2,7 +2,7 @@ import type { ServerWebSocket } from 'bun'
 import type { WSEvents } from 'hono/ws'
 
 import Log from '../Tools/Log'
-import { rateLimited } from '../Tools/Metrics'
+import { CLIENT_START_BUCKETS, rateLimited } from '../Tools/Metrics'
 import type nh from '../Tools/nh'
 import type { IDownloadManager, ISessionStore } from '../Modules/Core'
 import type ArchiveStore from '../Storage'
@@ -32,7 +32,7 @@ export default class WebSocketHandler {
     this.registry = new SessionRegistry(this.deps)
     this.broadcaster = new Broadcaster(this.deps)
     this.formats = new FormatBuilder(this.deps, this.registry, this.broadcaster)
-    this.follower = new RemoteFollower(this.deps, this.registry, this.broadcaster, (id, session, ip) => this.flow.maybeStart(id, session, ip))
+    this.follower = new RemoteFollower(this.deps, this.registry, this.broadcaster, (id, session, ip) => this.flow.maybeStart(id, session, ip, undefined, true))
     this.flow = new DownloadFlow(this.deps, this.registry, this.broadcaster, this.follower)
     this.janitor = new Janitor(this.deps, this.registry, this.formats, lease)
 
@@ -44,8 +44,10 @@ export default class WebSocketHandler {
    * WebSocket events of one download page
    * @param id Validated, canonical gallery ID
    * @param ip Client tag for the log
+   * @param exempt The client is a private or unknown address, shared by everyone behind it: its downloads are not counted for the hourly limit or crawler detection
    */
-  public handle(id: string, ip: string): WSEvents<ServerWebSocket> {
+  public handle(id: string, ip: string, exempt = false): WSEvents<ServerWebSocket> {
+    if (exempt) this.flow.activity.markExempt(ip)
     const hash = new Bun.CryptoHasher('md5').update(id).digest('hex')
     const limiter = new MessageLimiter()
     let socket: ServerWebSocket | null = null
@@ -116,6 +118,8 @@ export default class WebSocketHandler {
     if (socket.readyState !== 1) return
 
     session.clients.add(socket)
+    socket.subscribe(session.hash)
+    this.flow.noteClient(socket, ip)
     Log.info(`WS Client Join: ${id} - ${ip} (${session.clients.size})`)
 
     if (session.downloadCompleted && !session.downloadPromise && !session.filename) {
@@ -151,6 +155,7 @@ export default class WebSocketHandler {
   /** Waits for running work up to the timeout; close() hands over the rest */
   public async drain(timeoutMs: number): Promise<void> {
     this.deps.state.draining = true
+    this.flow.releaseWaiting()
     const deadline = Date.now() + timeoutMs
 
     while (Date.now() < deadline) {
@@ -161,15 +166,21 @@ export default class WebSocketHandler {
     await Promise.race([this.deps.archives.flush(), new Promise((resolve) => setTimeout(resolve, Math.max(deadline - Date.now(), 0)))])
   }
 
+  /** Clients that started at least N downloads in the last hour, for each N of the metric */
+  public heavyClients(): Array<[Record<string, string>, number]> {
+    return this.flow.activity.clientsOver(CLIENT_START_BUCKETS).map(([over, count]) => [{ over: String(over) }, count])
+  }
+
   public isDraining(): boolean {
     return this.deps.state.draining
   }
 
-  public stats(): { sessions: number; clients: number; downloads: number; packing: number } {
+  public stats(): { sessions: number; clients: number; downloads: number; queued: number; packing: number } {
     return {
       sessions: this.registry.size,
       clients: this.registry.clientCount(),
       downloads: this.flow.activeCount(),
+      queued: this.flow.queueLength(),
       packing: this.formats.size
     }
   }
@@ -180,6 +191,7 @@ export default class WebSocketHandler {
     this.registry.stopKeepAlive()
 
     this.deps.state.closing = true
+    this.flow.releaseWaiting()
     for (const session of this.registry.values()) {
       if (session.downloadPromise) session.isAborting = true
     }

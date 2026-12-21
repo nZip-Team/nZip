@@ -56,6 +56,10 @@ export default class TTLCache<V> {
     this.entries.set(key, { value, expiresAt: Date.now() + this.ttlMs })
   }
 
+  delete(key: string): void {
+    this.entries.delete(key)
+  }
+
   clear(): void {
     this.entries.clear()
   }

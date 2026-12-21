@@ -1,5 +1,6 @@
 import Preferences from '../Components/Preferences'
 import suggestStrings from '../Components/SuggestStrings'
+import { HISTORY_SCRIPT } from '../Components/HistoryScript'
 
 /**
  * Home page
@@ -21,7 +22,7 @@ export default (args: { version: string; api: string; language?: string; languag
       <>
         <Preferences tr={args.tr} language={args.language} languages={args.languages} />
         <div className="home-backdrop" aria-hidden="true">
-          <div id="text_sauce" className="text home-counter"></div>
+          <div id="text_sauce" className="text home-counter">000000</div>
         </div>
         <main style={{ marginLeft: '1rem', marginRight: '1rem', paddingBottom: '2rem' }}>
           <h1 className="text" style={{ fontSize: '2.75rem', textWrap: 'nowrap', margin: '0px' }}>
@@ -46,6 +47,7 @@ export default (args: { version: string; api: string; language?: string; languag
             </div>
             <ul id="history_list" className="history-list"></ul>
           </section>
+          <script dangerouslySetInnerHTML={{ __html: HISTORY_SCRIPT }} />
         </main>
         <footer className="home-footer">
           <div style={{ flex: '1', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -54,8 +56,6 @@ export default (args: { version: string; api: string; language?: string; languag
           <a className="text" href="https://github.com/nZip-Team/nZip" target="_blank" rel="noopener" style={{ flexShrink: '0', fontSize: '1rem', fontWeight: 'bold', textWrap: 'nowrap' }}>{t('GitHub')}</a>
         </footer>
         <script type="module" src={args.script('Home')}></script>
-        <script type="module" src={args.script('Preferences')}></script>
-        <script type="module" src={args.script('Suggest')}></script>
       </>
     )
   }

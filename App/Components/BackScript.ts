@@ -1,0 +1,2 @@
+// Back links point home so they work without JS; after a page of this site they go back instead. Inlined after the link.
+export const BACK_SCRIPT = `(function(){try{if(document.referrer&&new URL(document.referrer).origin===location.origin&&history.length>1)document.querySelectorAll("a[data-back]").forEach(function(a){a.addEventListener("click",function(e){e.preventDefault();history.back()})})}catch(e){}})()`

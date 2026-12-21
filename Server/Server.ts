@@ -1,7 +1,7 @@
 import Bun from 'bun'
 import { Hono } from 'hono'
-import { websocket } from 'hono/bun'
-import { languageDetector } from 'hono/language'
+import { websocket } from '@hono/bun'
+import { getPath } from 'hono/utils/url'
 
 import fs from 'fs'
 import path from 'path'
@@ -12,14 +12,14 @@ import Config from '../Config'
 
 import NH from './Tools/nh'
 import Log, { clientTag } from './Tools/Log'
-import { getIP, isInternalRequest } from './Tools/ClientIP'
-import Metrics, { httpRequests } from './Tools/Metrics'
-import { buildContentSecurityPolicy } from './Tools/SecurityHeaders'
+import { createClientTagger, isInternalRequest } from './Tools/ClientIP'
+import { loadTrustedProxies } from './Tools/TrustedProxy'
+import Metrics, { httpRequests, routeLabel } from './Tools/Metrics'
+import { buildContentSecurityPolicy, createResponseHeaders } from './Tools/SecurityHeaders'
 import { PRECONNECT_LINK } from './Tools/Preconnect'
-import { EDGE_CACHE_CONTROL, isEdgeCacheable } from './Tools/EdgeCache'
 
 import Pages from './Modules/Pages'
-import Languages from './Modules/Language'
+import Languages, { languageDetector, matchLanguage } from './Modules/Language'
 import Scripts from './Modules/Scripts'
 import { Core } from './Modules/Core'
 import LiveReload from './Modules/LiveReload'
@@ -31,10 +31,12 @@ import { watchForReloads, type AppEnv } from './Render'
 import registerPages from './Routes/Pages'
 import registerSearch from './Routes/Search'
 import registerDownload, { activeDownloads, waitForDownloads } from './Routes/Download'
-import registerStatic from './Routes/Static'
+import registerStatic, { createStaticServer } from './Routes/Static'
 import registerWebSocket from './Routes/WS'
 
 const appDir = path.join(process.cwd(), 'App')
+// Decoded paths can carry newlines; the log gets them back in URL form so one request stays one line
+const CONTROL_CHARS = /[\x00-\x1f\x7f]/g
 
 const downloadDir = path.join(process.cwd(), fs.existsSync(path.join(process.cwd(), 'Server')) ? 'Server' : '', 'Cache', 'Downloads')
 if (!fs.existsSync(downloadDir)) {
@@ -43,17 +45,18 @@ if (!fs.existsSync(downloadDir)) {
 
 // Not worth a log line each: the load balancer and Prometheus poll these
 const QUIET_PATHS = new Set(['/healthz', '/metrics'])
+/** What a request leaves for the access log */
+interface RequestLogEntry {
+  method: string
+  path: string
+  status: number
+  /** Address of the TCP peer */
+  remote: string | undefined
+  headers: Headers
+}
+
 // Download links run on after the drain, as long as the stop budget allows
 const DOWNLOAD_GRACE_MS = 15000
-
-/** Bounded route label for metrics */
-function routeLabel(pathname: string): string {
-  if (pathname === '/' || pathname === '/home') return '/'
-  if (/^\/(terms|privacy|dmca|search|healthz|metrics|Languages|error|favicon\.ico|robots\.txt|manifest\.webmanifest)$/.test(pathname)) return pathname
-  const prefix = pathname.match(/^\/(g|ws\/g|download|Scripts|Styles|Images|dev)\//)
-  if (prefix) return `/${prefix[1]}/*`
-  return 'other'
-}
 
 /**
  * Start the server
@@ -80,10 +83,12 @@ export default async (): Promise<() => Promise<void>> => {
   Metrics.gauge('nzip_ws_sessions', 'Download sessions held by this instance', () => WSHandler.stats().sessions)
   Metrics.gauge('nzip_ws_clients', 'Open download page sockets', () => WSHandler.stats().clients)
   Metrics.gauge('nzip_downloads_in_flight', 'Galleries this instance is downloading', () => WSHandler.stats().downloads)
+  Metrics.gauge('nzip_download_queue_length', 'Download starts waiting for a slot of this instance (MAX_ACTIVE_DOWNLOADS or MAX_DOWNLOADS_PER_IP), detected crawlers included', () => WSHandler.stats().queued)
+  Metrics.gauge('nzip_clients_over_downloads_hour', 'Clients that started at least `over` downloads that needed a real download in the last hour (no IPs; shows where a MAX_DOWNLOADS_PER_IP_HOUR would bite)', () => WSHandler.heavyClients())
   Metrics.gauge('nzip_formats_in_flight', 'Archive formats this instance is packing', () => WSHandler.stats().packing)
   Metrics.gauge('nzip_download_streams_active', 'Archive downloads being sent', () => activeDownloads())
   Metrics.gauge('nzip_draining', '1 while this instance shuts down', () => (WSHandler.isDraining() ? 1 : 0))
-  Metrics.gauge('nzip_core_up', '1 while the Go core runs', () => (core.isAlive() ? 1 : 0))
+  Metrics.gauge('nzip_core_up', '1 while both core workers run', () => (core.isAlive() ? 1 : 0))
 
   const contentSecurityPolicy = buildContentSecurityPolicy({ apiHost: Config.apiHost, imageHost: Config.imageHost, analytics: Config.analytics, override: Config.contentSecurityPolicy })
   const https = Config.httpHost.startsWith('https:')
@@ -97,12 +102,10 @@ export default async (): Promise<() => Promise<void>> => {
     languageDetector({
       supportedLanguages,
       fallbackLanguage: 'en_us',
-      order: ['querystring', 'cookie', 'header'],
       lookupQueryString: 'lang',
       lookupCookie: 'language',
       lookupFromHeaderKey: 'accept-language',
       convertDetectedLanguage: (lang) => matchLanguage(lang, supportedLanguages),
-      caches: ['cookie'],
       cookieOptions: {
         sameSite: 'Lax',
         httpOnly: false,
@@ -111,33 +114,6 @@ export default async (): Promise<() => Promise<void>> => {
       }
     })
   )
-
-  app.use(async (c, next) => {
-    c.header('X-Powered-By', 'nZip')
-    // Bun loses the connection info once the response is sent
-    const ip = getIP(c)
-    await next()
-    c.header('X-Content-Type-Options', 'nosniff')
-    c.header('X-Frame-Options', 'SAMEORIGIN')
-    c.header('Referrer-Policy', 'strict-origin-when-cross-origin')
-    if (https) c.header('Strict-Transport-Security', 'max-age=31536000')
-    if (c.res.headers.get('content-type')?.startsWith('text/html')) {
-      if (contentSecurityPolicy) c.header('Content-Security-Policy', contentSecurityPolicy(c.req.header('Host')))
-      if (PRECONNECT_LINK) c.header('Link', PRECONNECT_LINK)
-      if (isEdgeCacheable(c.req.method, c.req.path, c.res.status, c.req.header('Cookie'), c.res.headers.has('Set-Cookie'))) {
-        // A CDN rule that honours the origin's Cache-Control may keep this for a short time; browsers always revalidate
-        c.header('Cache-Control', EDGE_CACHE_CONTROL)
-      }
-    }
-
-    const status = c.res.status
-    httpRequests.inc({ route: routeLabel(c.req.path), method: c.req.method, status: String(status) })
-    if (!QUIET_PATHS.has(c.req.path)) {
-      setImmediate(() => {
-        Log.info(`${c.req.method} ${c.req.path} ${status} - ${clientTag(ip)}`)
-      })
-    }
-  })
 
   // 503 while draining or without a working core, so the load balancer routes elsewhere
   app.get('/healthz', async (c) => {
@@ -154,7 +130,7 @@ export default async (): Promise<() => Promise<void>> => {
 
   registerPages(app, { nh, appDir })
   registerSearch(app, { nh })
-  registerWebSocket(app, { handler: WSHandler })
+  const flushRejections = registerWebSocket(app, { handler: WSHandler })
   registerDownload(app, { archives, downloadDir })
   registerStatic(app, { appDir })
 
@@ -162,9 +138,50 @@ export default async (): Promise<() => Promise<void>> => {
 
   Log.info('Starting nZip Server...')
 
+  const serveStatic = createStaticServer(appDir)
+  const proxyRules = loadTrustedProxies(Config.trustedProxies, () => {})
+  const requestLog: RequestLogEntry[] = []
+  const visitorTag = createClientTagger({ trustXForwardedFor: Config.trustXForwardedFor, rules: proxyRules }, clientTag)
+
+  const flushRequestLog = () => {
+    const entries = requestLog.splice(0)
+    Log.infoLines(entries.map((entry) => `${entry.method} ${entry.path.replace(CONTROL_CHARS, encodeURIComponent)} ${entry.status} - ${visitorTag(entry.remote, entry.headers)}`))
+  }
+
+  const decorate = createResponseHeaders({ https, contentSecurityPolicy, preconnectLink: PRECONNECT_LINK })
+
+  /** The headers every response carries, the request counter and the access log line */
+  const finish = (req: Request, path: string, res: Response, remote: string | undefined): Response => {
+    try {
+      decorate(res, req, path)
+    } catch {
+      // Headers of this response are read-only
+      res = new Response(res.body, res)
+      decorate(res, req, path)
+    }
+
+    httpRequests.inc({ route: routeLabel(path), method: req.method, status: String(res.status) })
+    if (!QUIET_PATHS.has(path)) {
+      if (requestLog.push({ method: req.method, path, status: res.status, remote, headers: req.headers }) === 1) setImmediate(flushRequestLog)
+    }
+    return res
+  }
+
+  const handle = async (req: Request, server: { requestIP(req: Request): { address: string } | null }): Promise<Response> => {
+    const path = getPath(req)
+    // Bun loses the connection info once the response is sent
+    const remote = QUIET_PATHS.has(path) ? undefined : server.requestIP(req)?.address
+
+    const asset = serveStatic(req, path)
+    const served = asset ? await asset : null
+    if (served) return finish(req, path, served, remote)
+
+    return finish(req, path, await app.fetch(req, server), remote)
+  }
+
   const server = Bun.serve({
     port: Config.httpPort,
-    fetch: app.fetch,
+    fetch: handle,
     // Clients only send small JSON commands
     websocket: { ...websocket, maxPayloadLength: 4096 },
     reusePort: true,
@@ -216,6 +233,12 @@ export default async (): Promise<() => Promise<void>> => {
     }
 
     try {
+      await flushRejections()
+    } catch (error) {
+      Log.error(`Error flushing WebSocket rejection analytics: ${error}`)
+    }
+
+    try {
       await sessionStore.close()
       Log.info('Session store closed')
     } catch (error) {
@@ -240,25 +263,4 @@ export default async (): Promise<() => Promise<void>> => {
 
     Log.success('Shutdown complete')
   }
-}
-
-/**
- * Map a language tag to a language file ("ja" → ja_jp, "es-MX" → es_es, "zh-Hans" → zh_cn)
- * @param lang Language tag
- * @param supported Available language codes
- * @returns The matching code, or the normalized tag
- */
-function matchLanguage(lang: string, supported: string[]): string {
-  const code = lang.toLowerCase().replace(/-/g, '_')
-  if (supported.includes(code)) return code
-
-  const [base, ...rest] = code.split('_')
-  if (base === 'zh') {
-    const traditional = rest.some((part) => ['tw', 'hk', 'mo', 'hant'].includes(part))
-    const target = traditional ? 'zh_tw' : 'zh_cn'
-    return supported.includes(target) ? target : code
-  }
-
-  const alias = base === 'in' ? 'id' : base
-  return supported.find((candidate) => candidate.split('_')[0] === alias) ?? code
 }

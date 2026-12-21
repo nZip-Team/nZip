@@ -10,7 +10,7 @@ export interface TrackEvents {
   file_download: { gallery: number; format: string; source: Source; auto: 0 | 1 }
   download_error: { gallery: number; format: string; stage: 'connect' | 'download' | 'pack' | 'rate_limited'; source: Source }
   format_change: { gallery: number; from: string; to: string }
-  search: { sort: string; page: number; results: number; length: number }
+  search: { sort: string; page: number; results: number; length: number; kind: string }
   search_rate_limited: { seconds: number }
   batch_download: { count: number; format: string }
   copy_link: { gallery: number }

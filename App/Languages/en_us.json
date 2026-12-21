@@ -42,7 +42,8 @@
     "Copy link": "Copy link",
     "Link copied": "Link copied",
     "Format": "Format",
-    "Ready to download": "Ready to download"
+    "Ready to download": "Ready to download",
+    "Queued, position {position}": "Queued, position {position}"
   },
   "Error": {
     "Error": "Error",
@@ -107,6 +108,10 @@
     "Popular all time": "Popular all time",
     "results": "results",
     "No results.": "No results.",
+    "Check the tag spelling or remove a filter.": "Check the tag spelling or remove a filter.",
+    "Try fewer characters or another spelling.": "Try fewer characters or another spelling.",
+    "Try fewer words.": "Try fewer words.",
+    "Check the spelling or try different words.": "Check the spelling or try different words.",
     "pages": "pages",
     "Previous": "Previous",
     "Next": "Next",
@@ -116,6 +121,7 @@
     "Download": "Download",
     "Too many searches. Please wait {seconds} seconds and try again.": "Too many searches. Please wait {seconds} seconds and try again.",
     "Queued": "Queued",
+    "Queued, position {position}": "Queued, position {position}",
     "Too many downloads at once. Waiting a minute before continuing…": "Too many downloads at once. Waiting a minute before continuing…",
     "Server busy or rate limited. Try again later.": "Server busy or rate limited. Try again later.",
     "{count} pages missing": "{count} pages missing",

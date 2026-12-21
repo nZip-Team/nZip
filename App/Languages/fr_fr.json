@@ -42,7 +42,8 @@
     "Copy link": "Copier le lien",
     "Link copied": "Lien copié",
     "Format": "Format",
-    "Ready to download": "Prêt à télécharger"
+    "Ready to download": "Prêt à télécharger",
+    "Queued, position {position}": "En file d'attente, position {position}"
   },
   "Error": {
     "Error": "Erreur",
@@ -107,6 +108,10 @@
     "Popular all time": "Populaires de tous les temps",
     "results": "résultats",
     "No results.": "Aucun résultat.",
+    "Check the tag spelling or remove a filter.": "Vérifiez l'orthographe du tag ou retirez un filtre.",
+    "Try fewer characters or another spelling.": "Essayez moins de caractères ou une autre graphie.",
+    "Try fewer words.": "Essayez moins de mots.",
+    "Check the spelling or try different words.": "Vérifiez l'orthographe ou essayez d'autres mots.",
     "pages": "pages",
     "Previous": "Précédent",
     "Next": "Suivant",
@@ -116,6 +121,7 @@
     "Download": "Télécharger",
     "Too many searches. Please wait {seconds} seconds and try again.": "Trop de recherches. Veuillez patienter {seconds} secondes et réessayer.",
     "Queued": "En attente",
+    "Queued, position {position}": "En file d'attente, position {position}",
     "Too many downloads at once. Waiting a minute before continuing…": "Trop de téléchargements à la fois. Reprise dans une minute…",
     "Server busy or rate limited. Try again later.": "Serveur occupé ou limite de débit atteinte. Réessayez plus tard.",
     "{count} pages missing": "{count} pages manquantes",

@@ -7,3 +7,14 @@ await Bun.build({
 
   packages: 'external'
 })
+
+// Core workers run from their own files, next to Main.js
+await Bun.build({
+  entrypoints: ['./Server/Core/SessionWorker.ts', './Server/Core/JobWorker.ts'],
+  outdir: './dist/Workers',
+
+  format: 'esm',
+  target: 'bun',
+
+  packages: 'external'
+})

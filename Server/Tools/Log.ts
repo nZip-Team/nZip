@@ -4,6 +4,10 @@ const logClientIP = ['1', 'true', 'yes', 'on'].includes((process.env['LOG_CLIENT
 // One JSON object per line, for log shippers
 const logJSON = (process.env['LOG_FORMAT'] || '').trim().toLowerCase() === 'json'
 
+// Visitors come back; their tag is worked out once
+const TAG_MEMO_MAX = 10000
+const tags = new Map<string, string>()
+
 /**
  * Pseudonymize a client IP for logging
  * @param ip The client IP address
@@ -13,8 +17,14 @@ export function clientTag(ip: string): string {
   if (logClientIP) return ip
   if (!ip || ip === 'unknown') return 'unknown'
 
+  const known = tags.get(ip)
+  if (known !== undefined) return known
+
   const digest = new Bun.CryptoHasher('sha256').update(`${clientSalt}:${ip}`).digest('hex')
-  return `client:${digest.slice(0, 10)}`
+  const tag = `client:${digest.slice(0, 10)}`
+  if (tags.size >= TAG_MEMO_MAX) tags.clear()
+  tags.set(ip, tag)
+  return tag
 }
 
 const types = {
@@ -73,6 +83,24 @@ export default class Log {
    */
   static debug(...content: any[]): void {
     this.log('debug', ...content)
+  }
+
+  /**
+   * Log several info messages with one write
+   * @param lines The messages, one log line each
+   */
+  static infoLines(lines: string[]): void {
+    if (lines.length === 0) return
+    if (logJSON) {
+      const clusterID = process.env['CLUSTER_ID']
+      const worker = clusterID !== undefined ? { worker: Number(clusterID) } : {}
+      console.log(lines.map((msg) => JSON.stringify({ time: new Date().toISOString(), level: 'info', ...worker, msg })).join('\n'))
+      return
+    }
+
+    const dateTime = this.datetime()
+    const prefix = `[${colors.info}${types.info}${colors.reset}]${dateTime ? ` ${dateTime}` : ''}${this.getClusterStr()}:`
+    console.log(lines.map((line) => `${prefix} ${line}`).join('\n'))
   }
 
   /**

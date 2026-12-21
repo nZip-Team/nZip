@@ -1,6 +1,6 @@
 {
   "name": "nzip",
-  "version": "1.16.4",
+  "version": "1.17.0",
   "type": "module",
   "scripts": {
     "start": "bun Main.ts",
@@ -8,19 +8,18 @@
     "prebuild": "bun Scripts/pre-build.ts",
     "build": "bun Scripts/build.ts",
     "postbuild": "bun Scripts/post-build.ts",
-    "build:core": "bun Scripts/build-core.ts",
     "build:docker": "bun Scripts/build-docker.ts",
     "dev:docker": "docker compose -f compose.dev.yml up --build",
-    "typecheck": "bun x tsc --noEmit",
+    "typecheck": "bun check",
     "test": "bun test",
-    "prettier": "prettier --write ."
+    "format": "bun fmt"
   },
   "dependencies": {
-    "hono": "^4.13.16"
+    "@hono/bun": "^1.0.2",
+    "hono": "^5.0.3"
   },
   "devDependencies": {
-    "bun": "^1.4.4",
-    "bun-types": "^1.4.4",
-    "prettier": "^3.9.10"
+    "bun": "^1.5.0",
+    "bun-types": "^1.5.0"
   }
 }

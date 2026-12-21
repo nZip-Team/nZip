@@ -86,7 +86,10 @@ export default class RateLimiter {
   private expandIPv6(ip: string): string[] {
     const parts = ip.split('::')
     if (parts.length === 1) {
-      return ip.split(':').map((p) => p || '0').map((h) => h.padStart(1, '0'))
+      return ip
+        .split(':')
+        .map((p) => p || '0')
+        .map((h) => h.padStart(1, '0'))
     }
 
     const left = parts[0] ? parts[0].split(':').filter(Boolean) : []
@@ -113,7 +116,10 @@ export default class RateLimiter {
     try {
       const normalized = ip.replace(/^[\[|\]]+|[\[|\]]+$/g, '')
       const segs = this.expandIPv6(normalized)
-      const prefix = segs.slice(0, 4).map((s) => s.toLowerCase()).join(':')
+      const prefix = segs
+        .slice(0, 4)
+        .map((s) => s.toLowerCase())
+        .join(':')
       return `ipv6:${prefix}`
     } catch {
       return `ipv6:${ip}`

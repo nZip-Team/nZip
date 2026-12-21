@@ -5,6 +5,12 @@ import { addHistory } from './Shared/History'
 import { GallerySocket, galleryWsUrl } from './Shared/Socket'
 import { onShortcuts, focusField } from './Shared/Shortcuts'
 import { track } from './Shared/Track'
+import { initPreferences } from './Shared/Preferences'
+import { initSuggest } from './Shared/Suggest'
+
+// This page loads one script, so the scripts it shares with others are started here
+initPreferences()
+initSuggest()
 
 const grid = document.querySelector<HTMLElement>('.search-grid')
 const status = document.getElementById('search-status')
@@ -29,10 +35,10 @@ function readStrings(): Record<string, string> {
 const strings = readStrings()
 const s = (key: string, fallback: string) => strings[key] || fallback
 
-// Rendered by App/Pages/Search.tsx: counts and the sort only, never the query text
+// Rendered by App/Pages/Search.tsx: counts, the sort and the query class only, never the query text
 const shown = grid?.dataset['sort']
 if (grid && shown) {
-  track('search', { sort: shown, page: Number(grid.dataset['page']) || 1, results: Number(grid.dataset['total']) || 0, length: Number(grid.dataset['length']) || 0 })
+  track('search', { sort: shown, page: Number(grid.dataset['page']) || 1, results: Number(grid.dataset['total']) || 0, length: Number(grid.dataset['length']) || 0, kind: grid.dataset['kind'] || 'text' })
 }
 const retryAfter = Number(grid?.dataset['retryAfter'])
 if (retryAfter > 0) track('search_rate_limited', { seconds: retryAfter })
@@ -176,10 +182,19 @@ function start(button: HTMLButtonElement): void {
 
     message: (data) => {
       if (typeof data === 'string') {
-        let message: { type?: string; status?: string; error?: string }
+        let message: { type?: string; status?: string; error?: string; position?: number }
         try {
           message = JSON.parse(data)
         } catch {
+          return
+        }
+        if (message.type === 'queued') {
+          // The place is short ("#2") so the button keeps one line and the card keeps its height; the full text is the tooltip
+          if (stage === 'connect') {
+            const position = Number(message.position) || 0
+            show(position > 0 ? `#${position}` : '…')
+            button.title = position > 0 ? s('waiting', 'Queued, position {position}').replace('{position}', String(position)) : ''
+          }
           return
         }
         if (message.type !== 'prepare') return

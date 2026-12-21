@@ -16,7 +16,7 @@ export function parseRangeHeader(rangeHeader: string | undefined, fileSize: numb
     start: 0,
     end: Math.max(fileSize - 1, 0),
     partial: false,
-    unsatisfiable: false,
+    unsatisfiable: false
   }
 
   if (!rangeHeader || fileSize <= 0) return fullRange
@@ -44,7 +44,7 @@ export function parseRangeHeader(rangeHeader: string | undefined, fileSize: numb
       if (start >= fileSize) {
         return {
           ...fullRange,
-          unsatisfiable: true,
+          unsatisfiable: true
         }
       }
 
@@ -53,7 +53,7 @@ export function parseRangeHeader(rangeHeader: string | undefined, fileSize: numb
         if (isNaN(end) || end < start) {
           return {
             ...fullRange,
-            unsatisfiable: true,
+            unsatisfiable: true
           }
         }
         end = Math.min(end, fileSize - 1)

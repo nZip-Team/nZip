@@ -21,6 +21,6 @@
     "noUnusedParameters": true,
     "noPropertyAccessFromIndexSignature": true,
 
-    "types": ["bun-types"],
+    "types": ["bun-types"]
   }
 }

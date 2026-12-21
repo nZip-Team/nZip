@@ -3,6 +3,7 @@ import { addHistory } from './Shared/History'
 import { GallerySocket, galleryWsUrl } from './Shared/Socket'
 import { onShortcuts } from './Shared/Shortcuts'
 import { track } from './Shared/Track'
+import { initPreferences } from './Shared/Preferences'
 
 type States = 'loading' | 'success' | 'error'
 
@@ -495,6 +496,12 @@ function notifyReady(): void {
   }
 }
 
+/** The start waits for a download slot; position 0 means it left the queue */
+function handleQueued(position: number): void {
+  if (hasTerminalState || step_download || step_pack) return
+  progress_text.textContent = position > 0 ? t('Queued, position {position}').replace('{position}', String(position)) : '10%'
+}
+
 function handleBinary(buffer: Uint8Array): void {
   if (buffer.length === 0) {
     fail(t('Unexpected empty response from server'), session.opened ? 'download' : 'connect')
@@ -640,9 +647,11 @@ function connect(): void {
       message: (data) => {
         if (typeof data === 'string') {
           try {
-            const message = JSON.parse(data) as { type?: string; format?: string; status?: string; error?: string }
+            const message = JSON.parse(data) as { type?: string; format?: string; status?: string; error?: string; position?: number }
             if (message.type === 'prepare') {
               handlePrepareEvent(message)
+            } else if (message.type === 'queued') {
+              handleQueued(Number(message.position) || 0)
             }
           } catch {
             if (!hasTerminalState) {
@@ -753,3 +762,6 @@ copy_link.addEventListener('click', async () => {
   copy_link.textContent = t('Link copied')
   setTimeout(() => (copy_link.textContent = t('Copy link')), 2000)
 })
+
+// This page loads one script, so the scripts it shares with others are started here
+initPreferences()

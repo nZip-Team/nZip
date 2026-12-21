@@ -42,7 +42,8 @@
     "Copy link": "複製連結",
     "Link copied": "已複製連結",
     "Format": "格式",
-    "Ready to download": "已可下載"
+    "Ready to download": "已可下載",
+    "Queued, position {position}": "排隊中，第 {position} 位"
   },
   "Error": {
     "Error": "錯誤",
@@ -107,6 +108,10 @@
     "Popular all time": "歷來熱門",
     "results": "個結果",
     "No results.": "沒有結果。",
+    "Check the tag spelling or remove a filter.": "請檢查標籤拼寫，或移除一個篩選條件。",
+    "Try fewer characters or another spelling.": "請減少字數，或換一種寫法。",
+    "Try fewer words.": "請減少詞語。",
+    "Check the spelling or try different words.": "請檢查拼寫，或換其他詞語。",
     "pages": "頁",
     "Previous": "上一頁",
     "Next": "下一頁",
@@ -116,6 +121,7 @@
     "Download": "下載",
     "Too many searches. Please wait {seconds} seconds and try again.": "搜尋過於頻繁，請等待 {seconds} 秒後再試。",
     "Queued": "排隊中",
+    "Queued, position {position}": "排隊中，第 {position} 位",
     "Too many downloads at once. Waiting a minute before continuing…": "同時下載過多，等待一分鐘後繼續…",
     "Server busy or rate limited. Try again later.": "伺服器忙碌或已被限流，請稍後再試。",
     "{count} pages missing": "缺少 {count} 頁",

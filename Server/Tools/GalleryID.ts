@@ -12,6 +12,12 @@ export function canonicalGalleryID(id: string | undefined | null): string | null
   return value > 0 ? String(value) : null
 }
 
+/** A direct search can name a gallery by ID or by a pasted gallery URL. */
+export function galleryIDFromSearch(query: string): string | null {
+  const direct = /^(?:(?:https?:\/\/)?(?:www\.)?nhentai\.(?:net|zip)\/g\/(\d+)\/?(?:[?#].*)?|(\d+)\/?)$/i.exec(query)
+  return canonicalGalleryID(direct?.[1] ?? direct?.[2])
+}
+
 export function isGalleryID(id: string | number): boolean {
   return canonicalGalleryID(String(id)) === String(id)
 }

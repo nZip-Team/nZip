@@ -11,16 +11,18 @@
  */
 export function generateFilename(galleryID: string | number, titles: { english?: string; pretty?: string }): string {
   const maxBaseBytes = 255 - Buffer.byteLength('.epub')
-  const sanitize = (text: string) => text.replace(/[/\\?%*:|"<>]/g, '_')
+  // Path characters, controls (invalid in EPUB XML as well) and the bidi marks that disguise an extension
+  const sanitize = (text: string) => text.replace(/[/\\?%*:|"<>\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, '_')
   const fits = (base: string) => Buffer.byteLength(base) <= maxBaseBytes
-  const prefix = `[${galleryID}] `
+  const id = sanitize(String(galleryID))
+  const prefix = `[${id}] `
 
-  const candidates = [titles.english, titles.pretty].filter((title): title is string => Boolean(title?.trim())).map(sanitize)
+  const candidates = [titles.english, titles.pretty].filter((title): title is string => typeof title === 'string' && Boolean(title.trim())).map(sanitize)
   const whole = candidates.find((title) => fits(`${prefix}${title}`))
   if (whole) return `${prefix}${whole}.zip`
 
   const longest = candidates[0]
-  if (!longest) return `${galleryID}.zip`
+  if (!longest) return `${id}.zip`
 
   let base = prefix
   for (const char of longest) {

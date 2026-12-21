@@ -1,3 +1,5 @@
+import { EDGE_CACHE_CONTROL, isEdgeCacheable } from './EdgeCache'
+
 export interface PolicySources {
   apiHost: string
   imageHost: string
@@ -54,9 +56,52 @@ export function buildContentSecurityPolicy(sources: PolicySources): ((host: stri
 
   const fixed = [`default-src 'self'`, `script-src ${script}`, `style-src 'self' 'unsafe-inline'`, `img-src ${img}`, `font-src 'self' data:`, `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'self'`]
 
+  const prefix = fixed.join('; ')
+  // A site answers to a handful of hosts; a visitor can send any Host, so the memo stays small
+  const memo = new Map<string, string>()
+
   return (host) => {
+    const known = memo.get(host ?? '')
+    if (known !== undefined) return known
+
     // Older Safari does not count ws: and wss: as 'self'
     const socket = host && /^[a-z0-9.-]+(?::\d{1,5})?$|^\[[0-9a-f:.]+\](?::\d{1,5})?$/i.test(host) ? ` ws://${host} wss://${host}` : ''
-    return [...fixed, `connect-src ${connect}${socket}`].join('; ')
+    const policy = `${prefix}; connect-src ${connect}${socket}`
+    if (memo.size >= 64) memo.clear()
+    memo.set(host ?? '', policy)
+    return policy
+  }
+}
+
+export interface ResponseHeaderOptions {
+  /** Whether the site is served over HTTPS, which adds Strict-Transport-Security */
+  https: boolean
+  /** From buildContentSecurityPolicy; null sends none */
+  contentSecurityPolicy: ((host: string | undefined) => string) | null
+  /** The Link header of HTML responses, empty for none */
+  preconnectLink: string
+}
+
+/**
+ * Sets the headers every response carries, and on HTML pages the policy, the preconnect link and the CDN cache rule
+ * @returns A function that sets them on a response (the headers of which are writable)
+ */
+export function createResponseHeaders(options: ResponseHeaderOptions): (res: Response, req: Request, path: string) => void {
+  return (res, req, path) => {
+    const headers = res.headers
+    headers.set('X-Powered-By', 'nZip')
+    headers.set('X-Content-Type-Options', 'nosniff')
+    // An attachment is saved, not shown: nWrap starts its downloads in a hidden frame on its own origin
+    if (!headers.get('content-disposition')?.startsWith('attachment')) headers.set('X-Frame-Options', 'SAMEORIGIN')
+    headers.set('Referrer-Policy', 'strict-origin-when-cross-origin')
+    if (options.https) headers.set('Strict-Transport-Security', 'max-age=31536000')
+    if (headers.get('content-type')?.startsWith('text/html')) {
+      if (options.contentSecurityPolicy) headers.set('Content-Security-Policy', options.contentSecurityPolicy(req.headers.get('host') ?? undefined))
+      if (options.preconnectLink) headers.set('Link', options.preconnectLink)
+      if (isEdgeCacheable(req.method, path, res.status, req.headers.get('cookie') ?? undefined, headers.has('Set-Cookie'))) {
+        // A CDN rule that honours the origin's Cache-Control may keep this for a short time; browsers always revalidate
+        headers.set('Cache-Control', EDGE_CACHE_CONTROL)
+      }
+    }
   }
 }

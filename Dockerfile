@@ -2,31 +2,30 @@ ARG VERSION=dev
 ARG REVISION=unknown
 ARG CREATED=unknown
 
-# Build stages run on the runner's own platform and cross-compile, so multi-arch builds avoid QEMU
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS core-builder
-
-ARG VERSION
-ARG TARGETOS
-ARG TARGETARCH
-
-WORKDIR /workspace/Core
-
-COPY Core/go.mod Core/go.sum ./
-RUN go mod download
-
-COPY Core ./
-
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X 'main.Version=${VERSION}'" -o nzip-core .
-
-FROM --platform=$BUILDPLATFORM oven/bun:1.4-alpine AS nzip-builder
+# Build stages run on the runner's own platform: the output is plain JavaScript
+FROM --platform=$BUILDPLATFORM oven/bun:1.5-alpine AS nzip-base
 
 WORKDIR /workspace
 
+# Runtime dependencies only; this layer changes with package.json and bun.lock
+FROM nzip-base AS nzip-prod-deps
+
+COPY package.json bun.lock ./
+
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile --production
+
+# Build tooling and dev dependencies, reused until package.json or bun.lock changes
+FROM nzip-base AS nzip-builder
+
+COPY package.json bun.lock ./
+
+RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile
+
 COPY . /workspace
 
-RUN bun run build && cd dist && bun install --production && rm -rf /root/.bun/install/cache
+RUN bun run build && mkdir -p /stage/Cache
 
-FROM oven/bun:1.4-alpine
+FROM oven/bun:1.5-alpine
 
 ARG VERSION
 ARG REVISION
@@ -43,12 +42,14 @@ LABEL org.opencontainers.image.created="${CREATED}"
 
 WORKDIR /workspace
 
-# Mount a volume here to keep sessions, the archive index and running downloads.
-# A new volume takes this owner; start.sh fixes older root-owned ones, then runs as bun.
-RUN mkdir -p /workspace/Cache && chown bun:bun /workspace/Cache
+COPY --from=nzip-prod-deps /workspace/node_modules /workspace/node_modules
 
 COPY --from=nzip-builder /workspace/dist /workspace
-COPY --from=core-builder /workspace/Core/nzip-core /workspace/nzip-core
+
+# Mount a volume on Cache to keep sessions, the archive index and running downloads.
+# A new volume takes this owner; start.sh fixes older root-owned ones, then runs as bun.
+# A plain COPY, so the arm64 image needs no emulated RUN step.
+COPY --from=nzip-builder --chown=bun:bun /stage /workspace
 
 EXPOSE 3000
 

@@ -1,7 +1,7 @@
 import './env'
 import { describe, expect, test } from 'bun:test'
 
-import { OP_DOWNLOAD_ERROR, OP_DOWNLOAD_LINK, OP_DOWNLOAD_PROGRESS, OP_DOWNLOAD_WARNING, OP_PACK_ERROR, OP_PACK_PROGRESS, encodeError, encodeLink, encodePackStart, encodeProgress, encodeWarning, sanitizeReason, warningPayload } from '../Server/Protocol'
+import { OP_DOWNLOAD_ERROR, OP_DOWNLOAD_LINK, OP_DOWNLOAD_PROGRESS, OP_DOWNLOAD_WARNING, OP_PACK_ERROR, OP_PACK_PROGRESS, encodeError, encodeLink, encodePackStart, encodeProgress, encodeQueued, encodeWarning, sanitizeReason, warningPayload } from '../Server/Protocol'
 import { decodeMessage, parseClientCommand } from '../Server/WebSocket/Commands'
 
 describe('Protocol', () => {
@@ -21,6 +21,11 @@ describe('Protocol', () => {
     const link = encodeLink('/download/abc/[1] x.zip')
     expect(link[0]).toBe(OP_DOWNLOAD_LINK)
     expect(link.subarray(1).toString('utf8')).toBe('/download/abc/[1] x.zip')
+  })
+
+  test('the queue place is a JSON text frame, so clients skip it as an unknown type', () => {
+    expect(JSON.parse(encodeQueued(3))).toEqual({ type: 'queued', position: 3 })
+    expect(typeof encodeQueued(0)).toBe('string')
   })
 
   test('errors carry an optional reason', () => {

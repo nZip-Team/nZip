@@ -1,5 +1,5 @@
 /**
- * Preferences button and dialog, driven by Server/Scripts/Preferences.ts
+ * Preferences button and dialog, driven by Server/Scripts/Shared/Preferences.ts
  * @param args.tr Translation function for a language file section
  * @param args.language Current language code, to mark it in the list
  * @param args.languages Language menu (Pages.ts passes it to every page)

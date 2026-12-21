@@ -39,7 +39,8 @@ export default (args: { id: string, title: string | null, cover: string, coverWi
     '(pages {pages})',
     'Link copied',
     'Copy link',
-    'Ready to download'
+    'Ready to download',
+    'Queued, position {position}'
   ]
   const i18n = Object.fromEntries(clientKeys.map((key) => [key, t(key)]))
 
@@ -54,12 +55,12 @@ export default (args: { id: string, title: string | null, cover: string, coverWi
     title: `nZip | ${args.id}`,
     description: title,
     path: `/g/${args.id}`,
-    bodyClass: 'page-center',
+    bodyClass: 'page-center download-page',
     content: (
       <>
         <main style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '2rem' }} data-id={args.id} data-title={title} data-pages={args.pages ? String(args.pages) : undefined}>
           <button id="cover-toggle" type="button" className="cover-toggle" aria-pressed="false" aria-label={t('Show cover')}>
-            <img id="image-cover" className="cover-image" src={args.cover} alt={title} width={args.coverWidth} height={args.coverHeight} style={args.coverWidth && args.coverHeight ? { aspectRatio: `${args.coverWidth} / ${args.coverHeight}` } : undefined} />
+            <img id="image-cover" className="cover-image" src={args.cover} fetchpriority="high" decoding="async" alt={title} width={args.coverWidth} height={args.coverHeight} style={args.coverWidth && args.coverHeight ? { aspectRatio: `${args.coverWidth} / ${args.coverHeight}` } : undefined} />
           </button>
           <div style={{ display: 'flex', flexDirection: 'column' }}>
             <h1 className="text title download-title">{title}</h1>
@@ -97,7 +98,6 @@ export default (args: { id: string, title: string | null, cover: string, coverWi
         <Preferences tr={args.tr} language={args.language} languages={args.languages} />
         <script type="application/json" id="i18n-data" dangerouslySetInnerHTML={{ __html: JSON.stringify(i18n).replace(/</g, '\\u003c') }}></script>
         <script type="module" src={args.script('Download')}></script>
-        <script type="module" src={args.script('Preferences')}></script>
       </>
     )
   }

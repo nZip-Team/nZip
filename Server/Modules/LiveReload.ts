@@ -77,7 +77,9 @@ class LiveReload {
     for (const socket of this.clients) {
       try {
         socket.close(1001, 'Server shutting down')
-      } catch { /* already gone */ }
+      } catch {
+        /* already gone */
+      }
     }
 
     this.clients.clear()

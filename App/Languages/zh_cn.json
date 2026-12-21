@@ -42,7 +42,8 @@
     "Copy link": "复制链接",
     "Link copied": "链接已复制",
     "Format": "格式",
-    "Ready to download": "已可下载"
+    "Ready to download": "已可下载",
+    "Queued, position {position}": "排队中，第 {position} 位"
   },
   "Error": {
     "Error": "错误",
@@ -107,6 +108,10 @@
     "Popular all time": "历史热门",
     "results": "个结果",
     "No results.": "没有结果。",
+    "Check the tag spelling or remove a filter.": "请检查标签拼写，或移除一个筛选条件。",
+    "Try fewer characters or another spelling.": "请减少字数，或换一种写法。",
+    "Try fewer words.": "请减少词语。",
+    "Check the spelling or try different words.": "请检查拼写，或换其他词语。",
     "pages": "页",
     "Previous": "上一页",
     "Next": "下一页",
@@ -116,6 +121,7 @@
     "Download": "下载",
     "Too many searches. Please wait {seconds} seconds and try again.": "搜索过于频繁，请等待 {seconds} 秒后再试。",
     "Queued": "排队中",
+    "Queued, position {position}": "排队中，第 {position} 位",
     "Too many downloads at once. Waiting a minute before continuing…": "同时下载过多，等待一分钟后继续…",
     "Server busy or rate limited. Try again later.": "服务器繁忙或已被限流，请稍后再试。",
     "{count} pages missing": "缺少 {count} 页",

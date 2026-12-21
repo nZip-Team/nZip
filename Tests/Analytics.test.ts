@@ -15,7 +15,7 @@ const CATALOG: Record<string, string[]> = {
   file_download: ['gallery', 'format', 'source', 'auto'],
   download_error: ['gallery', 'format', 'stage', 'source'],
   format_change: ['gallery', 'from', 'to'],
-  search: ['sort', 'page', 'results', 'length'],
+  search: ['sort', 'page', 'results', 'length', 'kind'],
   search_rate_limited: ['seconds'],
   batch_download: ['count', 'format'],
   copy_link: ['gallery'],
@@ -88,6 +88,37 @@ describe('search page analytics attributes', () => {
     expect(grid).not.toContain('data-retry-after')
     expect(grid).not.toContain('secret')
     expect(html).toContain('data-pages="24"')
+  })
+
+  test('the query class is an attribute and the text stays out of the page attributes', () => {
+    const html = render({ kind: 'tag' })
+    const grid = html.match(/<div class="search-grid"[^>]*>/)![0]
+    expect(grid).toContain('data-kind="tag"')
+    expect(grid).not.toContain('secret')
+    expect(render({ query: '', kind: 'text', total: 0, results: [] }).match(/<div class="search-grid"[^>]*>/)![0]).not.toContain('data-kind')
+  })
+
+  test('an empty result shows the hint of its class, and a page with results none', () => {
+    const hints = { tag: 'Check the tag spelling or remove a filter.', japanese: 'Try fewer characters or another spelling.', long: 'Try fewer words.', text: 'Check the spelling or try different words.' }
+    for (const [kind, hint] of Object.entries(hints)) {
+      const html = render({ kind: kind as keyof typeof hints, total: 0, results: [] })
+      expect(html).toContain(hint)
+      expect(html).toContain('No results.')
+    }
+    expect(render({ kind: 'long', total: 0, results: [] })).not.toContain(hints.tag)
+    expect(render({ kind: 'long' })).not.toContain(hints.long)
+  })
+
+  test('the first row of the phone grid loads at once, the first card first, the rest lazily', () => {
+    const results = [1, 2, 3, 4].map((id) => ({ id, title: 'T', thumbnail: `${id}.jpg`, width: 1, height: 1, pages: 24 }))
+    const images = render({ results }).match(/<img src="\d\.jpg"[^>]*>/g)!
+    expect(images).toHaveLength(4)
+    expect(images[0]).toContain('fetchpriority="high"')
+    expect(images[0]).not.toContain('loading=')
+    expect(images[1]).not.toContain('loading=')
+    expect(images[1]).not.toContain('fetchpriority')
+    expect(images[2]).toContain('loading="lazy"')
+    expect(images[3]).toContain('loading="lazy"')
   })
 
   test('a rate-limited search carries the wait and no search event data', () => {

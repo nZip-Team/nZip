@@ -28,8 +28,15 @@ export default class RemoteFollower {
       polling = true
 
       try {
-        if (session.clients.size === 0 || session.downloadPromise || this.deps.state.draining) {
+        if (session.clients.size === 0 || session.downloadPromise) {
           this.stop(session)
+          return
+        }
+
+        if (this.deps.state.draining) {
+          // The client reconnects to the instance that keeps serving, which relays or runs the download
+          this.stop(session)
+          this.broadcaster.closeClients(session, 1012, 'Service Restart')
           return
         }
 

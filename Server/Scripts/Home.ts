@@ -1,6 +1,8 @@
 import { galleryId } from './Shared/Gallery'
 import { readHistory, clearHistory } from './Shared/History'
 import { onShortcuts, focusField } from './Shared/Shortcuts'
+import { initPreferences } from './Shared/Preferences'
+import { initSuggest } from './Shared/Suggest'
 
 const form_sauce = document.getElementById('form_sauce') as HTMLFormElement
 const input_sauce = document.getElementById('input_sauce') as HTMLInputElement
@@ -69,7 +71,8 @@ const randomNumber = () => Math.round(Math.random() * 999999)
 
 let target = randomNumber()
 let current = 0
-let shown = ''
+// The page ships the first digits, and leaving them in place keeps the paint of the backdrop independent of this script
+let shown = text_sauce.textContent || ''
 let lastFrame = 0
 let frame = 0
 
@@ -105,3 +108,7 @@ reducedMotion.addEventListener('change', () => (reducedMotion.matches ? stopCoun
 
 showNumber(reducedMotion.matches ? target : 0)
 startCounter()
+
+// This page loads one script, so the scripts it shares with others are started here
+initPreferences()
+initSuggest()

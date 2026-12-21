@@ -42,7 +42,8 @@
     "Copy link": "Salin tautan",
     "Link copied": "Tautan disalin",
     "Format": "Format",
-    "Ready to download": "Siap diunduh"
+    "Ready to download": "Siap diunduh",
+    "Queued, position {position}": "Dalam antrean, urutan {position}"
   },
   "Error": {
     "Error": "Kesalahan",
@@ -107,6 +108,10 @@
     "Popular all time": "Populer sepanjang masa",
     "results": "hasil",
     "No results.": "Tidak ada hasil.",
+    "Check the tag spelling or remove a filter.": "Periksa ejaan tag atau hapus satu filter.",
+    "Try fewer characters or another spelling.": "Coba lebih sedikit karakter atau ejaan lain.",
+    "Try fewer words.": "Coba lebih sedikit kata.",
+    "Check the spelling or try different words.": "Periksa ejaan atau coba kata lain.",
     "pages": "halaman",
     "Previous": "Sebelumnya",
     "Next": "Berikutnya",
@@ -116,6 +121,7 @@
     "Download": "Unduh",
     "Too many searches. Please wait {seconds} seconds and try again.": "Terlalu banyak pencarian. Tunggu {seconds} detik lalu coba lagi.",
     "Queued": "Antre",
+    "Queued, position {position}": "Dalam antrean, urutan {position}",
     "Too many downloads at once. Waiting a minute before continuing…": "Terlalu banyak unduhan sekaligus. Menunggu satu menit sebelum melanjutkan…",
     "Server busy or rate limited. Try again later.": "Server sibuk atau dibatasi. Coba lagi nanti.",
     "{count} pages missing": "{count} halaman hilang",

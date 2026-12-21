@@ -1,12 +1,21 @@
 node_modules/
 package-lock.json
-bun.lock
-bun.lockb
 
-Core/nzip-core
-Core/*.exe
 
 Server/Cache/
 
 .env
 sessions.db*
+.git/
+.github/
+.gitignore
+.dockerignore
+Dockerfile
+dist/
+Tests/
+compose*.yml
+Caddyfile
+*.md
+LICENSE
+.env.example
+.DS_Store

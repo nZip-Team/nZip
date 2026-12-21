@@ -4,6 +4,7 @@ import path from 'path'
 import type { ServerWebSocket } from 'bun'
 
 import Log from '../Tools/Log'
+import { formatBuilds } from '../Tools/Metrics'
 
 import type Broadcaster from './Broadcaster'
 import { MISSING_PAGES_FILE } from './Broadcaster'
@@ -44,6 +45,7 @@ export default class FormatBuilder {
     const targetFile = session.filename.replace(/\.zip$/i, `.${format}`)
 
     if (await this.deps.archives.has(session.hash, targetFile, { touch: true })) {
+      formatBuilds.inc({ format, result: 'cached' })
       this.broadcaster.sendPrepareStatus(ws, format, 'ready')
       return
     }
@@ -77,14 +79,29 @@ export default class FormatBuilder {
 
   /** Packs another format; restores and unpacks the stored zip when the images are gone */
   private async build(hash: string, filename: string, format: ArchiveFormat, targetFile: string): Promise<void> {
+    // Counted once per build; clients that join a running build do not count again
+    try {
+      await this.pack(hash, filename, format, targetFile)
+      formatBuilds.inc({ format, result: 'ready' })
+    } catch (error) {
+      formatBuilds.inc({ format, result: 'failed' })
+      throw error
+    }
+  }
+
+  private async pack(hash: string, filename: string, format: ArchiveFormat, targetFile: string): Promise<void> {
     const dir = path.join(this.deps.downloadDir, hash)
     // Hidden names are the core's temp and lock files
     const hasImages = fs.existsSync(dir) && fs.readdirSync(dir).some((name) => !name.startsWith('.') && /\.(jpe?g|png|gif|webp)$/i.test(name))
 
-    if (!hasImages) {
+    // A cut-off extraction leaves some pages behind; with the zip on disk the extraction runs every time and only unpacks the missing ones
+    const zipPath = path.join(dir, filename)
+    if (!fs.existsSync(zipPath) && !hasImages) {
       if (!(await this.deps.archives.restore(hash, filename))) {
         throw new Error('Archive is no longer available, please reload the page')
       }
+    }
+    if (fs.existsSync(zipPath)) {
       await this.deps.downloadManager.extractArchive(dir, filename)
     }
 
