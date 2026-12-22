@@ -1,5 +1,5 @@
 import './env'
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
 import { Hono } from 'hono'
 
 import fs from 'fs'
@@ -9,6 +9,7 @@ import path from 'path'
 import type { AppEnv } from '../Server/Render'
 import type nh from '../Server/Tools/nh'
 import registerPages from '../Server/Routes/Pages'
+import Log from '../Server/Tools/Log'
 
 interface Gallery {
   error?: boolean
@@ -157,7 +158,21 @@ describe('gallery pages', () => {
   test('the cover box takes its ratio from the first page size', async () => {
     lookup = async () => gallery({ pages: [{ path: 'a.jpg', width: 700, height: 500 }] })
     const html = await (await hono.request('/g/532')).text()
-    expect(html).toContain('style="--cover-ratio:1.4"')
+    expect(html).toContain('style="--cover-ratio:calc(700 / 500)"')
+  })
+
+  test('the gallery page is filled from a template, not rendered per visit', async () => {
+    const warn = spyOn(Log, 'warn').mockImplementation(() => {})
+    try {
+      for (const id of [533, 534]) {
+        lookup = async () => gallery({ pages: [{ path: `${id}.jpg`, width: 600 + id, height: 900 }] })
+        const html = await (await hono.request(`/g/${id}`)).text()
+        expect(html).toContain(`--cover-ratio:calc(${600 + id} / 900)`)
+      }
+      expect(warn.mock.calls.map((call) => String(call[0])).filter((line) => line.includes('rendering it each time'))).toEqual([])
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   test('sizes that are not finite numbers are left out of the layout', async () => {
