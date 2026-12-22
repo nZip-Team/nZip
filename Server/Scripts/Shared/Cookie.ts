@@ -1,4 +1,4 @@
-// Preference cookies shared by the client scripts; Frame.tsx reads blur and theme before paint
+// Preference cookies shared by the client scripts; Frame.tsx reads images (or the old blur) and theme before paint
 
 const ONE_YEAR = 365 * 24 * 60 * 60
 

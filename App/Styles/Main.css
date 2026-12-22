@@ -2,7 +2,9 @@
   font-family: monospace;
 }
 
+/* One root size for every engine: the monospace default is 13px in Chromium and WebKit, 12px in Firefox */
 html {
+  font-size: 13px;
   scroll-behavior: smooth;
 }
 
@@ -137,6 +139,7 @@ a {
     justify-content: flex-start;
   }
   .download-page .cover-image {
+    width: auto;
     height: 90vw;
     max-width: 90vw;
   }
@@ -196,9 +199,24 @@ a {
   font-size: 0.95rem;
 }
 
-.no-blur .search-card img,
-.no-blur .cover-image {
+.images-shown .search-card img,
+.images-shown .cover-image {
   filter: none !important;
+}
+
+/* Hidden: the images carry no src, so each box stays and shows an eye-off icon (a cover's on its button, because an empty img draws its alt text) */
+.images-hidden .search-card img:not([src]),
+.images-hidden .cover-toggle:has(.cover-image:not([src])) {
+  filter: none;
+  background-color: color-mix(in srgb, var(--text_color), var(--background_color) 90%);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 3l18 18M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 8.5 4.2 9.5 7a11.6 11.6 0 0 1-2.6 3.9M6.6 6.6A11.6 11.6 0 0 0 2.5 12c1 2.8 4.5 7 9.5 7a9.7 9.7 0 0 0 4.4-1M9.9 9.9a3 3 0 0 0 4.2 4.2'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 2.5rem;
+}
+
+.images-hidden .cover-image:not([src]) {
+  visibility: hidden;
 }
 
 .preference-toggle {
@@ -310,7 +328,7 @@ select {
   justify-content: space-between;
   gap: 0.5rem;
   opacity: 0.85;
-  font-size: 0.85rem;
+  font-size: 0.95rem;
 }
 
 .search-card-download {
@@ -319,7 +337,7 @@ select {
   border: 0.1rem solid var(--text_color);
   border-radius: 0.25rem;
   background: var(--background_color);
-  font-size: 0.8rem;
+  font-size: 0.95rem;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
 }
@@ -395,7 +413,7 @@ select {
   border-radius: 1rem;
   background: color-mix(in srgb, var(--badge, var(--text_color)), transparent 75%);
   color: var(--badge, var(--text_color));
-  font-size: 0.8rem;
+  font-size: 0.95rem;
   text-align: center;
 }
 
@@ -438,7 +456,7 @@ select {
 }
 
 .home-counter {
-  font-size: 20rem;
+  font-size: min(20rem, 45vh);
   font-weight: bold;
   opacity: 0.075;
   user-select: none;
@@ -515,7 +533,7 @@ select {
 .history-meta {
   flex-shrink: 0;
   opacity: 0.6;
-  font-size: 0.8rem;
+  font-size: 0.95rem;
   font-variant-numeric: tabular-nums;
 }
 
@@ -533,6 +551,7 @@ select {
 
 .cover-toggle {
   align-self: flex-start;
+  max-width: 100%;
   padding: 0;
   border: 0;
   border-radius: 0.25rem;
@@ -541,11 +560,15 @@ select {
   cursor: pointer;
 }
 
+/* The box keeps the cover's ratio at the usual height and shrinks to the viewport for wide covers; without an image (hidden mode) it has the same size */
 .cover-image {
+  --cover-ratio: calc(5 / 7);
+  --cover-height: clamp(35rem, 70svh, 56rem);
   display: block;
-  width: auto;
-  height: clamp(35rem, 70svh, 56rem);
-  aspect-ratio: 5 / 7;
+  width: min(calc(var(--cover-height) * var(--cover-ratio)), calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  height: auto;
+  aspect-ratio: var(--cover-ratio);
   object-fit: contain;
   border-radius: 0.25rem;
   filter: blur(2.5px);
@@ -563,7 +586,7 @@ select {
 }
 
 .download-title {
-  max-width: 50dvw;
+  max-width: min(50dvw, 48rem);
   margin: 0 0 0.75rem;
   font-size: clamp(1.75rem, 1rem + 0.9vw, 2.5rem);
 }
@@ -686,7 +709,7 @@ select {
 }
 
 .search-card-message {
-  font-size: 0.8rem;
+  font-size: 0.95rem;
   color: var(--error_color);
 }
 
@@ -709,7 +732,7 @@ select {
 }
 
 .pagination-disabled {
-  opacity: 0.3;
+  opacity: 0.5;
 }
 
 .page-jump {
@@ -751,17 +774,43 @@ select {
   border-radius: 50%;
 }
 
+/* Touch targets are at least 44px; links inside running text keep their line */
 @media (pointer: coarse) {
+  a.text,
+  .link-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  button.text,
+  select,
+  .search-batch,
+  .search-card-download,
+  .language-button,
+  .home-input,
+  .page-jump input,
+  [role='search'] input,
+  .suggest-item {
+    min-height: 44px;
+  }
   .search-card-download {
-    min-width: max(3.5rem, 36px);
-    min-height: 36px;
+    min-width: max(3.5rem, 44px);
+  }
+  .preference-toggle {
+    align-items: center;
+    min-height: 44px;
+  }
+  .history-item a {
+    line-height: 44px;
   }
   .preferences-button {
     display: flex;
     align-items: center;
     justify-content: center;
-    min-width: 36px;
-    min-height: 36px;
+    min-width: 44px;
+    min-height: 44px;
   }
 }
 

@@ -54,6 +54,17 @@ describe('TemplatePage', () => {
     expect(html).not.toContain('<b>x</b>')
   })
 
+  test('the cover is left at data-src, so a page with hidden images requests nothing', async () => {
+    const hono = app()
+    hono.get('/', (c) => TemplatePage(c, 'Download', downloads[0]!))
+    const html = await (await hono.request('/')).text()
+    const cover = html.match(/<img id="image-cover"[^>]*>/)![0]
+    expect(cover).toContain('data-src="https://i.example.test/galleries/1/cover.webp"')
+    expect(cover).not.toMatch(/ssrc=/)
+    expect(cover).toContain('fetchpriority="high"')
+    expect(html).not.toContain('rel="preload"')
+  })
+
   test('the status set before it stays', async () => {
     const hono = app()
     hono.get('/', (c) => {
@@ -184,7 +195,8 @@ describe('Frame', () => {
     expect(html).toContain('<title>T &lt;1&gt;</title>')
     expect(html).toContain('<meta name="description" content="D &amp; &quot;d&quot;"/>')
     expect(html).toContain('<meta property="og:locale" content="zh_TW"/>')
-    expect(html.endsWith('<main>x</main></body></html>')).toBe(true)
+    expect(html).toContain('<main>x</main><script>')
+    expect(html.endsWith('</script></body></html>')).toBe(true)
   })
 
   test('keywords, noindex and the body class show only when the page has them', () => {
@@ -197,6 +209,39 @@ describe('Frame', () => {
     expect(full).toContain('<meta name="keywords" content="a, b"/>')
     expect(full).toContain('<meta name="robots" content="noindex"/>')
     expect(full).toContain('<body class="page-center">')
+  })
+
+  /** Runs the inline scripts of a page against a cookie string and two lazy images, standing in for the DOM */
+  function runScripts(html: string, cookie: string): { classes: string[]; sources: string[] } {
+    const classes: string[] = []
+    const images = [
+      { src: '', data: 'a.jpg' },
+      { src: '', data: 'b.jpg' }
+    ].map((img) => Object.assign(img, { getAttribute: () => img.data }))
+    const document = {
+      cookie,
+      documentElement: { classList: { add: (name: string) => classes.push(name), contains: (name: string) => classes.includes(name) }, setAttribute: () => {} },
+      querySelectorAll: (selector: string) => (selector === 'img[data-src]' ? images : [])
+    }
+    for (const match of html.matchAll(/<script>([^]*?)<\/script>/g)) new Function('document', match[1]!)(document)
+    return { classes, sources: images.map((img) => img.src) }
+  }
+
+  test.each([
+    ['', [], ['a.jpg', 'b.jpg']],
+    ['theme=dark', [], ['a.jpg', 'b.jpg']],
+    ['images=blurred', [], ['a.jpg', 'b.jpg']],
+    ['images=shown', ['images-shown'], ['a.jpg', 'b.jpg']],
+    ['images=hidden', ['images-hidden'], ['', '']],
+    ['images=other', [], ['a.jpg', 'b.jpg']],
+    // The old blur cookie counts until images is written
+    ['blur=0', ['images-shown'], ['a.jpg', 'b.jpg']],
+    ['blur=1', [], ['a.jpg', 'b.jpg']],
+    ['theme=dark; blur=0', ['images-shown'], ['a.jpg', 'b.jpg']],
+    ['blur=0; images=hidden', ['images-hidden'], ['', '']],
+    ['blur=1; images=shown', ['images-shown'], ['a.jpg', 'b.jpg']]
+  ])('the cookies "%s" give the classes %j before paint and the sources %j after the page', (cookie, classes, sources) => {
+    expect(runScripts(Frame(page(), {}), cookie)).toEqual({ classes, sources })
   })
 
   test('analytics go at the end of the head, as written', () => {

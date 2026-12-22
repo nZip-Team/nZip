@@ -43,7 +43,7 @@ export default (args: { version: string; api: string; language?: string; languag
           <section id="history" className="history text" aria-labelledby="history_title" hidden>
             <div className="history-header">
               <h2 id="history_title" className="text" style={{ fontSize: '1rem' }}>{t('Recent downloads')}</h2>
-              <button id="history_clear" type="button" className="link-button" style={{ fontSize: '0.9rem' }}>{t('Clear')}</button>
+              <button id="history_clear" type="button" className="link-button" style={{ fontSize: '0.95rem' }}>{t('Clear')}</button>
             </div>
             <ul id="history_list" className="history-list"></ul>
           </section>

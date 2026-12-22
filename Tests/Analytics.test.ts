@@ -111,8 +111,10 @@ describe('search page analytics attributes', () => {
 
   test('the first row of the phone grid loads at once, the first card first, the rest lazily', () => {
     const results = [1, 2, 3, 4].map((id) => ({ id, title: 'T', thumbnail: `${id}.jpg`, width: 1, height: 1, pages: 24 }))
-    const images = render({ results }).match(/<img src="\d\.jpg"[^>]*>/g)!
+    const images = render({ results }).match(/<img data-src="\d\.jpg"[^>]*>/g)!
     expect(images).toHaveLength(4)
+    // The page script sets src, so a hidden preference never requests them
+    for (const image of images) expect(image).not.toContain(' src=')
     expect(images[0]).toContain('fetchpriority="high"')
     expect(images[0]).not.toContain('loading=')
     expect(images[1]).not.toContain('loading=')

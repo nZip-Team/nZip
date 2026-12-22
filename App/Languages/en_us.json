@@ -135,8 +135,10 @@
   },
   "Preferences": {
     "Preferences": "Preferences",
-    "Covers": "Covers",
-    "Blur covers until clicked or hovered": "Blur covers until clicked or hovered",
+    "Images": "Images",
+    "Shown": "Shown",
+    "Blurred": "Blurred",
+    "Hidden": "Hidden",
     "Language": "Language",
     "Open Pull Requests on GitHub to add your own language!": "Open Pull Requests on GitHub to add your own language!",
     "GitHub": "GitHub",

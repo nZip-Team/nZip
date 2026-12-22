@@ -1,6 +1,8 @@
 import { getCookie, setCookie } from './Shared/Cookie'
 import { addHistory } from './Shared/History'
+import { loadImage } from './Shared/Images'
 import { GallerySocket, galleryWsUrl } from './Shared/Socket'
+import { revealOffset } from './Shared/Scroll'
 import { onShortcuts } from './Shared/Shortcuts'
 import { track } from './Shared/Track'
 import { initPreferences } from './Shared/Preferences'
@@ -405,7 +407,7 @@ function setErrorState(message: string, stage: 'connect' | 'download' | 'pack', 
   hasTerminalState = true
   completedText = ''
   retry_button.hidden = false
-  retry_button.focus()
+  retry_button.focus({ preventScroll: true })
 }
 
 /** Error with the connection closed for good: no reconnect after a server-reported failure */
@@ -710,19 +712,23 @@ onShortcuts({
   }
 })
 
-// Cover: blurred until hovered (CSS) or toggled; already clear with the blur preference off
-cover_toggle.setAttribute('aria-pressed', String(document.documentElement.classList.contains('no-blur')))
+// Cover: blurred until hovered (CSS) or toggled; already clear when images are shown. Hidden loads it on the first reveal
+cover_toggle.setAttribute('aria-pressed', String(document.documentElement.classList.contains('images-shown')))
 cover_toggle.addEventListener('click', () => {
-  cover_toggle.setAttribute('aria-pressed', String(cover_toggle.getAttribute('aria-pressed') !== 'true'))
+  const pressed = cover_toggle.getAttribute('aria-pressed') !== 'true'
+  cover_toggle.setAttribute('aria-pressed', String(pressed))
+  if (pressed) loadImage(image_cover)
 })
 
-// On phones the cover can push the progress below the fold; bring it up once, unless the user already scrolled
+// On phones the cover can push the progress below the fold; bring it up once, unless the user already scrolled, and never past the title
 let userScrolled = false
 window.addEventListener('scroll', () => (userScrolled = true), { once: true, passive: true })
 
 function revealProgress(): void {
   if (userScrolled) return
-  if (progress_track.getBoundingClientRect().bottom > window.innerHeight) progress_track.scrollIntoView({ block: 'nearest' })
+  const title = document.querySelector<HTMLElement>('.download-title')
+  const delta = revealOffset(progress_track.getBoundingClientRect().bottom, window.innerHeight, title ? title.getBoundingClientRect().top : 0)
+  if (delta > 0) window.scrollBy({ top: delta })
 }
 
 if (image_cover.complete) revealProgress()

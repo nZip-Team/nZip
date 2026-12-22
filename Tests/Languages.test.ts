@@ -170,6 +170,17 @@ describe('Preferences', () => {
     expect(html).toContain('Open Pull Requests on <a href="https://github.com/nZip-Team/nZip" target="_blank" rel="noopener">GitHub</a> to add your own language!')
   })
 
+  test('the image choices are shown, blurred and hidden, with blurred picked', () => {
+    const html = text(Preferences({ tr }))
+    expect(html).toContain('<legend>Images</legend>')
+    expect(html).toContain('name="preference_images" value="shown"')
+    expect(html).toContain('name="preference_images" value="hidden"')
+    expect(html).toContain('value="blurred" checked=""')
+    expect(html).not.toContain('value="shown" checked')
+    expect(html).not.toContain('value="hidden" checked')
+    expect(html).not.toContain('preference_blur')
+  })
+
   test('the theme choices default to the system theme', () => {
     const html = text(Preferences({ tr }))
     expect(html).toContain('value="system" checked=""')

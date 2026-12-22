@@ -135,8 +135,10 @@
   },
   "Preferences": {
     "Preferences": "設定",
-    "Covers": "表紙",
-    "Blur covers until clicked or hovered": "クリックまたはホバーするまで表紙をぼかす",
+    "Images": "画像",
+    "Shown": "表示",
+    "Blurred": "ぼかし",
+    "Hidden": "非表示",
     "Language": "言語",
     "Open Pull Requests on GitHub to add your own language!": "GitHub でプルリクエストを送って、あなたの言語を追加しよう！",
     "GitHub": "GitHub",

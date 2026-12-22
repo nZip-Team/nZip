@@ -135,8 +135,10 @@
   },
   "Preferences": {
     "Preferences": "偏好设置",
-    "Covers": "封面",
-    "Blur covers until clicked or hovered": "模糊封面，点击或悬停时显示",
+    "Images": "图片",
+    "Shown": "显示",
+    "Blurred": "模糊",
+    "Hidden": "隐藏",
     "Language": "语言",
     "Open Pull Requests on GitHub to add your own language!": "在 GitHub 上提交 Pull Request，添加你自己的语言！",
     "GitHub": "GitHub",

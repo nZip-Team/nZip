@@ -8,6 +8,12 @@
 export default (args: { tr: (section: string, key: string) => string; language?: string; languages?: { code: string; name: string; symbol: string; tag: string }[] }) => {
   const t = (key: string) => args.tr('Preferences', key)
 
+  const images = [
+    ['shown', t('Shown')],
+    ['blurred', t('Blurred')],
+    ['hidden', t('Hidden')]
+  ]
+
   const themes = [
     ['system', t('System')],
     ['dark', t('Dark')],
@@ -22,11 +28,15 @@ export default (args: { tr: (section: string, key: string) => string; language?:
       <div id="preferences_modal" className="preferences-modal" role="dialog" aria-modal="true" aria-labelledby="preferences_title" hidden>
         <div className="preferences-modal-content">
           <h2 id="preferences_title" className="text" style={{ fontSize: '1.5rem', marginBottom: '1.5rem', textAlign: 'center' }}>{t('Preferences')}</h2>
-          <h3 className="text" style={{ fontSize: '1.25rem', marginBottom: '0.75rem' }}>{t('Covers')}</h3>
-          <label className="text preference-toggle" style={{ marginBottom: '1.5rem' }}>
-            <input id="preference_blur" type="checkbox" checked />
-            <span>{t('Blur covers until clicked or hovered')}</span>
-          </label>
+          <fieldset className="text preference-group">
+            <legend>{t('Images')}</legend>
+            {images.map(([value, label]) => (
+              <label className="preference-toggle">
+                <input type="radio" name="preference_images" value={value} checked={value === 'blurred'} />
+                <span>{label}</span>
+              </label>
+            ))}
+          </fieldset>
           <fieldset className="text preference-group">
             <legend>{t('Theme')}</legend>
             {themes.map(([value, label]) => (

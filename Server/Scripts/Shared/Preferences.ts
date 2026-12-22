@@ -1,4 +1,5 @@
 import { getCookie, setCookie, deleteCookie } from './Cookie'
+import { applyImages, getImagesMode, imagesMode } from './Images'
 import { claim } from './Once'
 import { track } from './Track'
 
@@ -8,19 +9,25 @@ export function initPreferences(): void {
 
   const preferences_button = document.getElementById('preferences_button') as HTMLButtonElement
   const preferences_modal = document.getElementById('preferences_modal') as HTMLDivElement
-  const preference_blur = document.getElementById('preference_blur') as HTMLInputElement
   const preference_notify = document.getElementById('preference_notify') as HTMLInputElement
   const preference_notify_group = document.getElementById('preference_notify_group') as HTMLDivElement
+  const images_inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="preference_images"]'))
   const theme_inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="preference_theme"]'))
   const language_list = document.getElementById('language_list') as HTMLDivElement
 
-  // Frame.tsx applies the no-blur class and the theme before paint
-  preference_blur.checked = getCookie('blur') !== '0'
-  preference_blur.addEventListener('change', () => {
-    setCookie('blur', preference_blur.checked ? '1' : '0')
-    document.documentElement.classList.toggle('no-blur', !preference_blur.checked)
-    track('pref_change', { key: 'blur', value: preference_blur.checked ? 'on' : 'off' })
-  })
+  // Frame.tsx applies the images classes and the theme before paint
+  const currentImages = getImagesMode()
+  for (const input of images_inputs) {
+    input.checked = input.value === currentImages
+    input.addEventListener('change', () => {
+      if (!input.checked) return
+      const mode = imagesMode(input.value, null)
+      setCookie('images', mode)
+      deleteCookie('blur')
+      applyImages(mode)
+      track('pref_change', { key: 'images', value: mode })
+    })
+  }
 
   const currentTheme = getCookie('theme')
   for (const input of theme_inputs) {
@@ -74,7 +81,7 @@ export function initPreferences(): void {
 
   function openPreferences(): void {
     preferences_modal.hidden = false
-    preference_blur.focus()
+    images_inputs.find((input) => input.checked)?.focus()
   }
 
   function closePreferences(): void {

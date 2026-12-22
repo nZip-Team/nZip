@@ -135,8 +135,10 @@
   },
   "Preferences": {
     "Preferences": "Preferencias",
-    "Covers": "Portadas",
-    "Blur covers until clicked or hovered": "Difuminar las portadas hasta hacer clic o pasar el cursor",
+    "Images": "Imágenes",
+    "Shown": "Visibles",
+    "Blurred": "Difuminadas",
+    "Hidden": "Ocultas",
     "Language": "Idioma",
     "Open Pull Requests on GitHub to add your own language!": "¡Abre Pull Requests en GitHub para añadir tu propio idioma!",
     "GitHub": "GitHub",

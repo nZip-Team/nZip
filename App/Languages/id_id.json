@@ -135,8 +135,10 @@
   },
   "Preferences": {
     "Preferences": "Preferensi",
-    "Covers": "Sampul",
-    "Blur covers until clicked or hovered": "Buramkan sampul sampai diklik atau disorot",
+    "Images": "Gambar",
+    "Shown": "Ditampilkan",
+    "Blurred": "Diburamkan",
+    "Hidden": "Disembunyikan",
     "Language": "Bahasa",
     "Open Pull Requests on GitHub to add your own language!": "Buka Pull Request di GitHub untuk menambahkan bahasamu sendiri!",
     "GitHub": "GitHub",

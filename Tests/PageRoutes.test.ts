@@ -154,6 +154,12 @@ describe('gallery pages', () => {
     expect(html).not.toContain('aspect-ratio')
   })
 
+  test('the cover box takes its ratio from the first page size', async () => {
+    lookup = async () => gallery({ pages: [{ path: 'a.jpg', width: 700, height: 500 }] })
+    const html = await (await hono.request('/g/532')).text()
+    expect(html).toContain('style="--cover-ratio:1.4"')
+  })
+
   test('sizes that are not finite numbers are left out of the layout', async () => {
     lookup = async () => gallery({ pages: [{ path: 'a.jpg', width: Number.NaN, height: '400' as unknown as number }] })
     const html = await (await hono.request('/g/541')).text()

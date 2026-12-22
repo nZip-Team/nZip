@@ -16,8 +16,9 @@ const ORIGIN = /^https?:\/\/(localhost|127\.|\[::1\])/i.test(Config.httpHost) ? 
 
 const THEME_COLORS = { dark: '#000000', light: '#ffffff' }
 
-// Cookie preferences applied before paint (blur off, forced theme); Server/Scripts/Preferences.ts keeps them in sync
-const PREFERENCES_SCRIPT = `(function(){var c=document.cookie,r=document.documentElement;if(/(?:^|;\\s*)blur=0(?:;|$)/.test(c))r.classList.add('no-blur');var m=c.match(/(?:^|;\\s*)theme=(light|dark)(?:;|$)/);if(m){r.setAttribute('data-theme',m[1]);document.querySelectorAll('meta[name="theme-color"]').forEach(function(e){e.setAttribute('content',m[1]==='light'?'${THEME_COLORS.light}':'${THEME_COLORS.dark}')})}})()`
+// Cookie preferences applied before paint (images-shown or images-hidden, forced theme); Server/Scripts/Shared/Preferences.ts keeps them in sync
+// The images cookie falls back to the old blur cookie (0 was clear), as imagesMode() in Shared/Images.ts does
+const PREFERENCES_SCRIPT = `(function(){var c=document.cookie,r=document.documentElement,i=c.match(/(?:^|;\\s*)images=(shown|blurred|hidden)(?:;|$)/),k=i?i[1]:/(?:^|;\\s*)blur=0(?:;|$)/.test(c)?'shown':'blurred';if(k!=='blurred')r.classList.add('images-'+k);var m=c.match(/(?:^|;\\s*)theme=(light|dark)(?:;|$)/);if(m){r.setAttribute('data-theme',m[1]);document.querySelectorAll('meta[name="theme-color"]').forEach(function(e){e.setAttribute('content',m[1]==='light'?'${THEME_COLORS.light}':'${THEME_COLORS.dark}')})}})()`
 
 /** Escapes text and attribute values the way hono/jsx does */
 export function escapeHTML(value: string): string {
@@ -52,6 +53,9 @@ const OG_IMAGE = ORIGIN ? `<meta property="og:image" content="${escapeHTML(`${OR
 // From the color scheme to the end of the head
 const HEAD_END = `<meta name="twitter:card" content="summary"/><meta name="color-scheme" content="dark light"/>` + `<meta name="theme-color" content="${THEME_COLORS.dark}" media="(prefers-color-scheme: dark)"/>` + `<meta name="theme-color" content="${THEME_COLORS.light}" media="(prefers-color-scheme: light)"/>` + `<link rel="icon" href="/Images/icon.ico"/><link rel="apple-touch-icon" href="/Images/icon.png"/><link rel="manifest" href="/manifest.webmanifest"/>` + `<link rel="stylesheet" href="/Styles/Main.css?v=${escapeHTML(STYLE_VERSION)}"/>` + `<script>${PREFERENCES_SCRIPT}</script></head>`
 
+// The pages leave covers and thumbnails at data-src, so one HTML serves every visitor; this sets src unless images are hidden
+const IMAGES_SCRIPT = `<script>(function(){if(document.documentElement.classList.contains('images-hidden'))return;var a=document.querySelectorAll('img[data-src]');for(var i=0;i<a.length;i++)a[i].src=a[i].getAttribute('data-src')})()</script>`
+
 const LIVE_RELOAD = Config.development ? `<script>${LIVE_RELOAD_CLIENT}</script>` : ''
 
 /**
@@ -85,5 +89,5 @@ export default (page: ReturnType<PageModule>, args: { analytics?: string | null;
 
   if (args.analytics) head = head.replace('</head>', () => args.analytics + '</head>')
 
-  return `${head}<body${page.bodyClass ? ` class="${escapeHTML(page.bodyClass)}"` : ''}>${page.content}${LIVE_RELOAD}</body></html>`
+  return `${head}<body${page.bodyClass ? ` class="${escapeHTML(page.bodyClass)}"` : ''}>${page.content}${IMAGES_SCRIPT}${LIVE_RELOAD}</body></html>`
 }

@@ -152,7 +152,7 @@ export default (args: {
             {args.results.map((gallery, index) => memo(`card ${index ? (index < 2 ? 'eager' : 'lazy') : 'first'} ${JSON.stringify([gallery.id, gallery.title, gallery.thumbnail, gallery.width, gallery.height, gallery.pages])}`, () => (
               <div className="search-card text">
                 <a href={`/g/${gallery.id}`} className="search-card-link" title={gallery.title}>
-                  <img src={gallery.thumbnail} loading={index < 2 ? undefined : 'lazy'} fetchpriority={index ? undefined : 'high'} decoding="async" alt="" width={gallery.width} height={gallery.height} />
+                  <img data-src={gallery.thumbnail} loading={index < 2 ? undefined : 'lazy'} fetchpriority={index ? undefined : 'high'} decoding="async" alt="" width={gallery.width} height={gallery.height} />
                   <span className="search-card-title">{gallery.title}</span>
                 </a>
                 <div className="search-card-meta">

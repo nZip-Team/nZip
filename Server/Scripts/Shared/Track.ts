@@ -14,7 +14,7 @@ export interface TrackEvents {
   search_rate_limited: { seconds: number }
   batch_download: { count: number; format: string }
   copy_link: { gallery: number }
-  pref_change: { key: 'language' | 'theme' | 'blur' | 'notify'; value: string }
+  pref_change: { key: 'language' | 'theme' | 'images' | 'notify'; value: string }
   history_clear: Record<string, never>
   shortcut: { key: string }
   ws_reconnect: { attempt: number }
